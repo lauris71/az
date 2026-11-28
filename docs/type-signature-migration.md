@@ -1,6 +1,6 @@
 # Migration plan: hybrid type/signature system
 
-Status: analysis/plan (2026-11-10). Phase 0 is already implemented.
+Status: analysis/plan (2026-11-10, phased plan revised 2026-11-27). Phases 0-1 are implemented.
 
 ## 1. Goal
 
@@ -110,17 +110,24 @@ struct AZSignature {
 
 ## 4. Typecode integration
 
-- **`AZ_TYPE_IS_SIGNATURE = 0x40000000`**. Set ⇒ the low 24 bits index the
-  global signature array, not the class array. `0x08000000` remains spare.
-- **Signature indices are allocated top-down from `0xFFFFFF`**, classes grow
-  up from 0. Benefits:
+- **`AZ_FLAG_SIGNATURE = 0x80000000`** (the MSB) and it is **part of the type
+  index**: `AZ_TYPE_MASK = 0x80ffffff` (`AZ_TYPE_INDEX`), while direct class
+  table access narrows to the slot bits (`AZ_TYPE_SLOT` = `0x00ffffff`).
+  `AZ_TYPE_FLAGS` keeps the full flag byte (`0xff000000`), so it and
+  `AZ_TYPE_INDEX` overlap on bit 31 by design.
+  Decided 2026-11-27 over the earlier top-down scheme.
+- **Signature indices are allocated bottom-up like class indices**, but the
+  flag bit places them at `>= 2^31`, so the regions cannot collide — no
+  top-down allocation needed. Benefits (same as top-down, by value range):
   - index-comparison macros (`AZ_TYPE_IS_BOXED`, `AZ_TYPE_IS_ARITHMETIC`,
     all `AZ_TYPE_IDX_*` equality/range tests) can never false-positive on a
     signature typecode, since builtin class indices are small;
-  - a stray `AZ_CLASS_FROM_TYPE` on a signature typecode reads far out of
-    bounds — a loud crash instead of a silently wrong class.
-  - plus a debug assert (`!AZ_TYPE_IS_SIGNATURE(t)`) in the
-    `AZ_CLASS_FROM_TYPE` fast path under `AZ_SAFETY_CHECKS`.
+  - a bare index and a full typecode round-trip for signatures
+    (`0x80000000|n` is both), keeping the "works from type index as well as
+    with type" accessor requirement;
+  - a stray class-table read on a signature typecode goes far out of bounds
+    (loud), and `az_type_is_valid` branches per region (signatures:
+    slot < `n_signatures`; slot 0 is a legal signature index, unlike classes).
 - **Copy the head's instance-nature flags** (BLOCK/REFERENCE/FINAL/CONSTRUCT/…)
   into the signature typecode at intern time. Then every flag-based dispatch
   (`AZ_TYPE_IS_BLOCK`, value-copy paths, the `AZ_TYPE_HAS_CONSTRUCT` gates in
@@ -128,10 +135,18 @@ struct AZSignature {
   Constraint: head must be registered before interning (natural order).
 - **Accessors**:
   - `AZ_TYPE_IS_SIGNATURE(t)` (macro);
-  - `az_signature_from_type(t)` → node (index into signature array);
+  - `az_signature_from_type(t)` → node (reverse map: pointer array of the
+    permanent pool nodes; the array must store pointers, not struct copies —
+    a flat copy truncates the flexible `params[]`);
   - `az_type_get_head_class(t)` → class of head, accepts plain and signature
     typecodes — for *layout* questions only.
-  - `AZ_CLASS_FROM_TYPE` contract narrows to plain typecodes (with assert).
+  - **`AZ_CLASS_FROM_TYPE` is signature-aware**: it delegates to
+    `az_type_get_head_class` (decided 2026-11-27; the narrowed-contract
+    variant is dropped). Layout/dispatch callers get the right answer with
+    no changes; typing callers must branch on `AZ_TYPE_IS_SIGNATURE` before
+    any class lookup regardless — structural recursion, not safety. The
+    plain-only invariant is asserted at the registration boundary instead
+    (`az_type_reserve`).
 - **Interning API**: `az_signature_get_type(head, n_params, params,
   sig_flags) -> uint32_t typecode` (bottom-up interning, index assignment,
   MT-publish like `az_types`: release-store grown array, acquire-load readers,
@@ -153,7 +168,7 @@ Library totals: **~50 `AZ_CLASS_FROM_TYPE` uses, ~20 `AZ_TYPE_INDEX` uses**
 |---|---|---|
 | **A. Layout/dispatch** — instance size, alignment, value copy, init/finalize | Head class has the answer (per-head flags copied into typecode) | Route through macros / `az_type_get_head_class`; flag tests already safe |
 | **B. Typing** — `az_type_is_a`, `implements`, conversions, `is_assignable_to`, property checks | Must be signature-aware (structural recursion) | Extend the typing engine (§6) |
-| **C. Identity** — `AZ_TYPE_IS_BOXED`, `AZ_TYPE_IS_ARITHMETIC`, `AZ_TYPE_IDX_*` comparisons | Must *not* match signatures | Safe by construction (top-down indices) |
+| **C. Identity** — `AZ_TYPE_IS_BOXED`, `AZ_TYPE_IS_ARITHMETIC`, `AZ_TYPE_IDX_*` comparisons | Must *not* match signatures | Safe by construction (flag-in-index ranges) |
 | **D. Naming/to_string** — `signature.c`, `class.c` dumps | Must recurse into components | Recursive printer (`list<int32>`) |
 | **E. Registration/materialization** — `private.c`, `reference-of.c`, `static-array-of.c` | Plain typecodes only | Assert; untouched |
 
@@ -169,8 +184,10 @@ Per-file classification (library, current counts):
 - `private.c`, `interface.c`, `base.c`, `primitives.c`, `field.c`, `value.c`, `instance.h`, `private.h`, `config.h` (1–2 each): A/E.
 - `AZ_TYPE_INDEX` uses are almost all C (safe) or E (subtype-array indexing in the two materializing generics — must learn to skip signature typecodes when a signature typecode can reach them; with the hook they get plain typecodes back).
 
-**Audit rule**: after Phase 1, any *new* `AZ_CLASS_FROM_TYPE` call must be
-justified against this table; the debug assert enforces it at runtime.
+**Audit rule**: after Phase 1, any *new* `AZ_CLASS_FROM_TYPE` call on a
+possibly-signature typecode is answered with the head class (layout answer);
+typing code must branch on `AZ_TYPE_IS_SIGNATURE` before class lookup, and
+the registration entry points assert plain typecodes.
 
 ## 6. Typing semantics
 
@@ -209,6 +226,23 @@ justified against this table; the debug assert enforces it at runtime.
   - Vararg: strict initially (flags must match); the arity-flexible
     generalization `(int32, T...) → R` assignable to `(int32, T, T) → R`
     is the Function virtual's later extension.
+- **Wrapper types never inherit content ancestry** (decided 2026-11-27).
+  `ReferenceOf<int32>` is a real reference type (refcount, identity, a
+  shareable value wrapper) — sharing is not subtyping. It is `is_a
+  ReferenceOf`, never `is_a int32`: the argument path is is_a → autoconvert
+  → marshal, so content-ancestry would pass references where values are
+  expected and force transparent deref into every value-taking entry
+  (native marshalling included) — Java autoboxing. Boxed values avoid this
+  only because they are not types at all (Law A/D: transparency confined to
+  the value layer) and Law C keeps them off <= 16B content; ReferenceOf
+  wraps small values too. The lattice keeps three distinct relations:
+  nominal `is_a` (declared, closed), the conversion lattice (deref is a
+  projection — AZ_CONVERT_EXPLICIT/CONDITIONAL, written at the call site),
+  and storage shims (boxes). Consequence: **`parent_type` is never a
+  delegate slot** — the class delegate (`get_interface`, `lookup_property`,
+  `lookup_function`, `foreach_*`) forwards instance reflection only and
+  never feeds the type lattice, which is the boundary the ReferenceOf
+  delegate already respects.
 - **Constraint types fall out as pseudo-heads** (future expansion, enabled
   by the virtual): `implements<List>` ("any object implementing List"),
   `super<Derived>` ("any supertype of Derived"), `extends<Node>`,
@@ -315,53 +349,149 @@ direction (instance → signature) is available where it means something.
 
 ## 9. Phased plan
 
-**Phase 0 — done.** Interned permanent signatures; flag discipline via
-macros; `AZ_TYPE_HAS_CONSTRUCT`/`AZ_CLASS_HAS_CONSTRUCT`.
+**Phase 0 — done.** Interned permanent signatures (pool allocation +
+hash-consing dict); flag discipline via macros; `AZ_TYPE_HAS_CONSTRUCT` /
+`AZ_CLASS_HAS_CONSTRUCT` gates.
 
-**Phase 1 — signature typecodes.**
-`AZ_TYPE_IS_SIGNATURE`; global signature array with top-down indices;
-node format (head/flags/n_params/params); interning API with bottom-up
-hash-consing and flag copying; `AZ_TYPE_IS_SIGNATURE` macro;
-`az_signature_from_type`, `az_type_get_head_class`; debug assert in
-`AZ_CLASS_FROM_TYPE`; stats counter for table size.
+**Phase 1 — done (2026-11-27). Signature typecodes in the type layer.**
+`AZ_FLAG_SIGNATURE = 0x80000000` with **flag-in-index** layout
+(`AZ_TYPE_MASK = 0x80ffffff`, `AZ_TYPE_SLOT` for direct table access);
+signature indices allocated bottom-up like classes but at `>= 2^31`;
+`AZ_CLASS_FROM_TYPE` signature-aware (delegates to the head class — the
+narrowed-contract variant rejected); `az_signature_from_type` (pointer-array
+reverse map — flat node copies truncate the flexible `params[]`),
+`az_type_get_head_class`; `az_type_is_valid` branches per region;
+registration asserts plain typecodes.
+*Remainder: generic-head interning entry (`az_signature_get_type(head,
+n_params, params, sig_flags)` — today only the function-head constructor
+exists) and the table-size stats counter.*
 *Exit: can mint and inspect `list<int32>`; nothing consumes it yet.*
 
-**Phase 2 — typing engine.**
-`az_type_is_a` four-case extension with raw-type rule; `az_type_is_assignable_to`
-unification; recursive `to_string`; category-A audit fixes (the handful of
-class lookups that can see signature typecodes).
-*Exit: `is_a(list<int32>, collection<int32>)` true, `is_a(list<int32>,
-list<float>)` false, `is_a(list<int32>, list)` true.*
+**Phase 2 — the lattice. CRUCIAL — without it the system is broken.**
+`map<string,int32>` **must be** `collection<int32>`; nothing else matters
+until this holds.
+- **Parameterized parent resolution** (decided 2026-11-28): non-virtual
+  mapping data, resolved by the interning engine; flag-gated class virtual
+  as the escape hatch (same pattern as the §6 assignability virtual).
+  All generic manipulation data collects into a side struct
+  `AZClassGenerics` — `{ n_params, parent_map_len, parent_param_map,
+  iface_maps, iface_map_off, get_parent_sig, materialize }` — and `AZClass`
+  gains one cold-region `uint16_t generic_idx` (0 = non-parametrizable),
+  indexing the `az_generics[]` pointer table like `az_delegates[]`
+  (`az_register_generics` under the registry lock, before class publish).
+  16-bit deliberately: allocators are few and delegates fewer, but generic
+  trees scale with user type trees (uint8's 255 would bite); `delegate_idx`
+  keeps its byte in the hot prefix where it is consulted per dispatch.
+  Parent map: length = parent's param count, values = own param indices
+  (`map<K,V>`->collection: `[1]`, `hash-map<K,V>`->map: `[0,1]`). Caveats:
+  the construction memcpy resets `generic` to NULL in the supertype
+  overwrite block (`generic_idx = 0`; subclasses of generic classes must
+  register their own);
+  interface maps merge with `ifaces_all` and must resolve through the
+  declaring class's blob.
+  At interning of `(head, params)`: both generic ->
+  `parent_params[i] = params[map[i]]`, `parent_type = intern(parent,
+  parent_params)` (recursive, bottom-up — run before taking the child's
+  dict lock); parent plain -> `parent_type = parent->impl.type`. Assert
+  `head(mapped_parent) == raw_parent`. Escape hatch: `AZ_CLASS_HAS_PARENT_SIG`
+  -> class virtual for computed mappings (`collection<optional<T>>`); the
+  narrow contract is preferred there — the virtual computes mapped params,
+  the engine interns and asserts. The mapping is the selection/reorder
+  special case of Phase 4's VAR-template substitution (one resolve entry
+  point, upgraded representation later); the `is_a` walk never consults it
+  (parent_type is precomputed in the table entry).
+- **Both tables carry the chain**: `az_types[]` and the signature table are
+  arrays of `{ void *ptr, uint32_t parent_type, uint32_t head_type }`. The
+  class entry's `parent_type` is filled at reserve time (so `is_a` never
+  forces deferred construction); the signature entry's is computed eagerly
+  at intern time (head is registered first; interning recursively interns
+  the mapped parent, bottom-up). `az_type_get_parent_type(type)` is one
+  table read, region-switched by the flag bit; chains compare with `==`
+  (interned typecodes are canonical). Chains are `sig* -> plain*` with at
+  most one crossing — plain parents are always plain (registration
+  asserts) — so the walk is two phases with one predictable region switch,
+  and the plain tail is shared with the raw-type rule.
+- **Erasure property -> two linear phases** (decided 2026-11-28): a
+  parameterized parent *is* the raw parent with parameters filled in (the
+  mapping attaches to the parent entry, so `head(mapped_parent) ==
+  raw_parent` by construction — `map<K,V> extends collection<V>` erases to
+  `map extends collection`), and the two chains share the tail below the
+  first non-typed ancestor: `map<string,int32> -> collection<int32> ->
+  interface -> block -> any` mirrors `map -> collection -> interface ->
+  block -> any`. The closure is the typed chain plus the *entire* erased
+  chain of the original head (which contains every erasure and the tail).
+  Walk shape (entry `{ ptr, parent_type, head_type }`, `head_type` unused
+  for class entries): phase 1 walks the mapped parents while they are
+  signatures; phase 2 jumps to `head_type` of the **original** node (not
+  the last typed step — `map` itself must be tested) and walks the plain
+  chain. Each closure member is tested exactly once; no fork, no nested
+  walks. Invariant to assert at interning: `head(mapped_parent) ==
+  raw_parent`; if a mapping ever broke it the walk would need the forked
+  form. The raw-type rule is subsumed (phase 2 is the erasure walk);
+  per-component checks are baked into the resolved codes; variance stays in
+  `is_assignable_to`. The implements/interface walk gets the analogous
+  two-phase treatment (typed interface entries, then the erased list).
+- `az_type_is_a` four-case extension (raw-type rule for signature-vs-plain);
+  `az_type_implements` routed through mapped interface typecodes;
+  `az_type_is_assignable_to` unification. Variance stays out (invariant
+  component matching is correct; covariance is Phase 3 refinement).
+- Recursive `to_string` (`list<int32>`).
+*Exit: `is_a(map<string,int32>, collection<int32>)` true;
+`is_a(map<string,int32>, collection<string>)` false;
+`is_a(map<string,int32>, map)` true; `implements(map<string,int32>,
+collection<int32>)` true (interface case); plain-type behavior unchanged.*
 
-**Phase 3 — collections + instance-side signatures.**
-§8 cleanup; `AZ_FLAG_HAS_SIGNATURE` + class virtual; variance metadata on
-generic definitions; boundary checks through `az_type_is_assignable_to`.
+**Phase 3 — boundary soundness + collections.**
+§8 collections cleanup (params moved from implementations to instances);
+runtime conformance: function argument conversion and **writable property
+stores** route through `az_type_is_assignable_to`; `az_instance_get_signature`
+answers the instance's parameterized type; variance declarations on generic
+definitions + the assignability virtual (target-class dispatch).
+*Soundness gate: until property substitution (Phase 4) lands, generic
+classes must not declare writable parameterized properties, or must
+runtime-check stores — the loose-typed write is the one hole.*
 *Exit: a function declared `f(list<int32>)` rejects a runtime `list<float>`
 value and accepts `list<int32>`; `az_instance_get_signature` answers
-`list<int32>` for the instance.*
+`list<int32>`.*
 
-**Phase 4 — function types as signature nodes.**
-Function head with params `[ret, args...]`; PURE/VARARG flags in the
-interning key; `n_params` uint8 + vararg tail slot; `is_assignable_to`
-generalized (return covariant, args contravariant, flag rules); property and
-method checks (`instance.c:468`) routed through the engine. Marshalling
-projection unchanged.
-*Exit: function-typed properties can carry `pure`/`vararg` and generic
-signatures.*
+**Phase 4 — specialized property/method signatures. Precision, not soundness
+(read-only); soundness for writable.**
+Until this lands the system still **works**: a generic `add(K,V)` is declared
+`add(any,any)` — every call typechecks and executes (all arguments are
+assignable to `any`), at the cost of precision (wrong-typed calls pass; a
+loose signature swallows overload resolution). Non-writable properties
+degrade the same way (a wrongly-typed read is runtime-checkable, not
+corruption).
+Here: type-variable pseudo-typecodes (`VAR | param_index`) valid only inside
+declared property/method signatures, substituted against the query typecode's
+params through the existing interning (specialized signatures fall out
+interned); delegate slots gain the query typecode (type-level queries carry
+node params; per-impl params come from the impl; per-instance from `inst`);
+`lookup_property`/`lookup_function` resolve specialized. Function heads as
+signature nodes with PURE/VARARG interning keys already exist (Phase 0
+machinery); what is missing is the substitution and the delegate amendment.
+*Exit: `map<string,int32>`'s `get`/`add` carry specialized signatures;
+callability checks work without an instance; writable parameterized
+properties become declarable soundly.*
 
 **Phase 5 — optional.**
 Materialization hook for `static-array-of`/`reference-of`; read-only
-interfaces with covariance (`list<subObj>` → `const list<Obj>`) as the
-const-story alternative to C++-style const propagation.
+interfaces with covariance (`list<subObj>` → `const list<Obj>`); constraint
+pseudo-heads (§6).
 
 Each phase is independently shippable; stopping after any phase leaves a
-consistent system.
+consistent system. Phase 2 is the one that cannot be skipped: before it,
+signature typecodes are inert data; after it, the lattice is sound and the
+rest is precision and ergonomics.
 
 ## 10. Risks and open questions
 
-- **Silent `AZ_CLASS_FROM_TYPE` misuse** — the main hazard. Mitigations:
-  top-down indices (loud crash + no index collisions), debug assert, the
-  audit table (§5) as review checklist.
+- **Silent `AZ_CLASS_FROM_TYPE` misuse** — largely retired (2026-11-27): the
+  accessor answers with the head class, which is the layout-correct answer
+  for every non-typing caller. Remaining hazard: a *typing* call site that
+  forgets to branch on `AZ_TYPE_IS_SIGNATURE` walks the head hierarchy and
+  gets a silently wrong lattice answer. Mitigation: the audit table (§5) as
+  review checklist; typing code branches before any class lookup.
 - **Serialization**: not a new problem class. Lazily assigned typecodes
   (`reference-of` subtype arrays, dynamically registered classes) are
   already process-local indices, so Aosora/Escher serialization already
@@ -374,10 +504,11 @@ consistent system.
 - **Growth under code generation**: interning dedups, so growth is bounded
   by distinct shapes, not compilations; add the stats counter in Phase 1 and
   watch it (REPL/JIT loops are the only realistic growth source).
-- **Flag budget**: IS_SIGNATURE consumes 0x40000000; 0x08000000 stays spare.
-  If more are ever needed: nature-bit compaction (BLOCK/INTERFACE/REFERENCE/
-  OBJECT → 3-bit field, frees 0x10000000) or index-space reclaim (24→22
-  bits). Not needed now.
+- **Flag budget**: IS_SIGNATURE consumes 0x80000000 (and doubles as the
+  index-region bit); 0x40000000 stays spare. If more are ever needed:
+  nature-bit compaction (BLOCK/INTERFACE/REFERENCE/OBJECT → 3-bit field,
+  frees 0x08000000-0x10000000 range) or index-space reclaim (24→22 bits).
+  Not needed now.
 - **Open decisions**: (a) physically unify `AZFunctionSignature` with the
   function-head node or keep two formats with one interning API (leaning:
   keep both, unify at typing layer); (b) variance metadata: `generic_idx`

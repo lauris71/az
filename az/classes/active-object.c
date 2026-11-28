@@ -86,7 +86,7 @@ active_object_call_getAttribute (unsigned int n_args, AZStoreElement *elems, AZV
 	if (!impl) {
 		return AZ_EXCEPTION_INVALID_VALUE;
 	}
-	*ret_impl = az_value_transfer_autobox (impl, ret_val, &val64.value, ret_size);
+	az_value_transfer (impl, ret_impl, ret_val, ret_size, &val64.value);
 	return AZ_OK;
 }
 
@@ -179,7 +179,9 @@ int
 az_active_object_set_attribute (AZActiveObject *aobj, AZString *key, const AZImplementation *impl, const AZValue *val)
 {
 	AZActiveObjectClass *klass = (AZActiveObjectClass *) aobj->object.klass;
-	return az_attrib_dict_set (&klass->aa_impl, (AZAttribDict *) aobj, key, impl, (impl) ? az_value_get_inst(impl, val) : NULL, 0);
+	const AZImplementation *content_impl = impl;
+	void *content_inst = (impl) ? az_value_get_inst(impl, val, &content_impl) : NULL;
+	return az_attrib_dict_set (&klass->aa_impl, (AZAttribDict *) aobj, key, content_impl, content_inst, 0);
 }
 
 int
@@ -277,7 +279,7 @@ aobj_aa_contains (const AZCollectionImplementation *coll_impl, AZCollection *col
 	AZActiveObject *aobj = (AZActiveObject *) coll_inst;
 	if (!aobj->attributes) return 0;
 	for (i = 0; i < aobj->attributes->_length; i++) {
-		if (az_value_equals_instance_autobox (aobj->attributes->attribs[i].value.impl, &aobj->attributes->attribs[i].value.v, impl, inst)) return 1;
+		if (az_value_is_identical_to_inst (aobj->attributes->attribs[i].value.impl, &aobj->attributes->attribs[i].value.v, impl, inst)) return 1;
 	}
 	return 0;
 }
@@ -288,7 +290,11 @@ aobj_aa_get_key (const AZMapImplementation *map_impl, AZMap *map_inst, const AZV
 	AZActiveObject *aobj = (AZActiveObject *) map_inst;
 	uint32_t idx = iter->uint32_v;
 	if (!aobj->attributes || (aobj->attributes->_length <= idx)) return NULL;
-	return az_value_copy_autobox (aobj->attributes->attribs[idx].value.impl, val, &aobj->attributes->attribs[idx].value.v, size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (aobj->attributes->attribs[idx].value.impl, &result, val, size, &aobj->attributes->attribs[idx].value.v) != AZ_OK) return NULL;
+		return result;
+	}
 }
 
 static unsigned int
@@ -310,7 +316,11 @@ aobj_aa_get_element (const AZCollectionImplementation *coll_impl, AZCollection *
 	AZActiveObject *aobj = (AZActiveObject *) coll_inst;
 	uint32_t idx = iter->uint32_v;
 	if (!aobj->attributes || (aobj->attributes->_length <= idx)) return NULL;
-	return az_value_copy_autobox (aobj->attributes->attribs[idx].value.impl, val, &aobj->attributes->attribs[idx].value.v, size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (aobj->attributes->attribs[idx].value.impl, &result, val, size, &aobj->attributes->attribs[idx].value.v) != AZ_OK) return NULL;
+		return result;
+	}
 }
 
 static const AZImplementation *
@@ -322,7 +332,11 @@ aobj_aa_map_lookup (const AZMapImplementation *map_impl, void *map_inst, const A
 	if (!aobj->attributes) return 0;
 	for (i = 0; i < aobj->attributes->_length; i++) {
 		if (aobj->attributes->attribs[i].key == (AZString *) key_inst) {
-			return az_value_copy_autobox (aobj->attributes->attribs[i].value.impl, val, &aobj->attributes->attribs[i].value.v, size);
+			{
+		const AZImplementation *result;
+		if (az_value_copy (aobj->attributes->attribs[i].value.impl, &result, val, size, &aobj->attributes->attribs[i].value.v) != AZ_OK) return NULL;
+		return result;
+	}
 		}
 	}
 	return NULL;
@@ -337,7 +351,11 @@ aobj_attrd_lookup (const AZAttribDictImplementation *aa_impl, AZAttribDict *aa_i
 	if (!aobj->attributes) return NULL;
 	for (i = 0; i < aobj->attributes->_length; i++) {
 		if (aobj->attributes->attribs[i].key == key) {
-			return az_value_copy_autobox (aobj->attributes->attribs[i].value.impl, val, &aobj->attributes->attribs[i].value.v, size);
+			{
+		const AZImplementation *result;
+		if (az_value_copy (aobj->attributes->attribs[i].value.impl, &result, val, size, &aobj->attributes->attribs[i].value.v) != AZ_OK) return NULL;
+		return result;
+	}
 		}
 	}
 	return NULL;
@@ -352,6 +370,5 @@ aobj_attrd_set (const AZAttribDictImplementation *aa_impl, AZAttribDict *aa_inst
 		return az_active_object_clear_attribute (aobj, key);
 	}
 	attr = az_active_object_get_attribute_slot (aobj, key, 1);
-	az_packed_value_set_autobox (&attr->value, impl, inst);
-	return AZ_OK;
+	return az_packed_value_set_autobox (&attr->value, impl, inst);
 }

@@ -67,6 +67,10 @@ az_class_new (const unsigned char *name, unsigned int parent_type, unsigned int 
 		klass->n_ifaces_self = 0;
 		klass->n_props_self = 0;
 		klass->props_self = NULL;
+		/* Generic manipulation is never inherited: a subclass of a generic class
+		 * must register its own AZClassGenerics (the parent's param maps are wrong
+		 * for it); delegation/allocators are inherited on purpose */
+		klass->generic_idx = 0;
 	}
 	klass->impl.flags |= flags;
 	klass->name = name;

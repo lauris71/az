@@ -13,6 +13,7 @@
 #include <arikkei/arikkei-strlib.h>
 #include <arikkei/arikkei-dict.h>
 #include <az/base.h>
+#include <az/extend.h>
 #include <az/instance.h>
 #include <az/private.h>
 #include <az/signature.h>
@@ -139,13 +140,79 @@ az_init_signature_class (void)
 
 #define SIGNATURE_POOL_SIZE 4096
 
-static AZSignature *signatures = NULL;
+/*
+ * The signature table: typecode slot -> interned node + chain data.
+ * Single-allocation snapshots (see types.h); growth installs a new table under
+ * the interning lock and abandons (or frees, single-threaded) the old one.
+ */
+static struct {
+	uint32_t n_allocated;
+	uint32_t _reserved;
+	AZSigTableEntry slots[1];
+} az_sig_static_table = { 0, 0 };
+#define AZ_SIG_INITIAL_TABLE ((AZSigTable *) &az_sig_static_table)
+
+_Atomic(AZSigTable *) az_sig_table = AZ_SIG_INITIAL_TABLE;
+
 static unsigned int n_signatures = 0;
-static unsigned int signatures_size = 0;
+
+#ifdef AZ_MT_REFERENCES
+/* Abandoned tables are never freed during the run (bounded: doubling growth) */
+typedef struct _AZSigTableGarbage AZSigTableGarbage;
+struct _AZSigTableGarbage { AZSigTableGarbage *next; AZSigTable *table; };
+static AZSigTableGarbage *az_sig_table_garbage = NULL;
+#endif
+
+/* The interning lock is held by the caller */
+static void
+sig_table_grow (void)
+{
+	AZSigTable *tbl = atomic_load_explicit (&az_sig_table, memory_order_relaxed);
+	unsigned int new_allocated = tbl->n_allocated ? tbl->n_allocated * 2 : 64;
+	AZSigTable *new_tbl = (AZSigTable *) calloc (1, sizeof (AZSigTable) + new_allocated * sizeof (AZSigTableEntry));
+	new_tbl->n_allocated = new_allocated;
+	if (tbl->n_allocated) memcpy (new_tbl->slots, tbl->slots, tbl->n_allocated * sizeof (AZSigTableEntry));
+	/* Release: an acquire reader either sees the old snapshot or the new table */
+	atomic_store_explicit (&az_sig_table, new_tbl, memory_order_release);
+	if (tbl != AZ_SIG_INITIAL_TABLE) {
+#ifdef AZ_MT_REFERENCES
+		AZSigTableGarbage *g = (AZSigTableGarbage *) malloc (sizeof (AZSigTableGarbage));
+		g->table = tbl;
+		g->next = az_sig_table_garbage;
+		az_sig_table_garbage = g;
+#else
+		free (tbl);
+#endif
+	}
+}
+
+/* The parameterized parent of a signature, resolved before interning (recursion
+ * must happen outside the interning lock). Non-generic heads answer with the raw
+ * parent; generic heads resolve the mapped parent through the class's param map
+ * (the erasure property - head(mapped) == raw parent - holds by construction,
+ * since the mapping only fills the parent entry's parameters). */
+static uint32_t
+signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t *params)
+{
+	const AZClass *klass = AZ_CLASS_FROM_TYPE (head);
+	const AZClass *pklass = klass->parent;
+	if (!pklass) return 0;
+	const AZClassGenerics *generics = az_class_generics (klass);
+	if (generics && generics->parent_map_len) {
+		uint32_t pparams[256];
+		for (unsigned int i = 0; i < generics->parent_map_len; i++) {
+			pparams[i] = params[generics->parent_param_map[i]];
+		}
+		return az_signature_get_type (AZ_CLASS_TYPE (pklass), generics->parent_map_len, pparams, 0);
+	}
+	return pklass->impl.type;
+}
 
 static AZFunctionSignature *
 signature_new_from_template(const AZFunctionSignature *sig)
 {
+    /* Recursive interning (mapped parents) happens outside the lock */
+    uint32_t parent_type = signature_parent_type (sig->head_type, sig->n_params, sig->params);
     AZ_SIGNATURE_LOCK();
     AZFunctionSignature **known = (AZFunctionSignature **) arikkei_dict_lookup(&sig_dict, &sig);
     if (!known) {
@@ -159,19 +226,66 @@ signature_new_from_template(const AZFunctionSignature *sig)
         AZFunctionSignature *new_sig = (AZFunctionSignature *) pool;
         pool += sig_size;
         memcpy(new_sig, sig, sig_size);
+		if (n_signatures >= atomic_load_explicit (&az_sig_table, memory_order_relaxed)->n_allocated) sig_table_grow ();
+		AZSigTable *tbl = atomic_load_explicit (&az_sig_table, memory_order_relaxed);
+		unsigned int idx = n_signatures++;
 		/* Create signature type (index + head flags + signature flag) */
-		new_sig->sig_type = (sig->head_type & ~AZ_TYPE_MASK) | n_signatures | AZ_FLAG_SIGNATURE;
-		if (n_signatures >= signatures_size) {
-			signatures_size = signatures_size ? signatures_size * 2 : 16;
-			signatures = (AZSignature *) realloc(signatures, signatures_size * sizeof(AZSignature));
-		}
-		signatures[n_signatures++] = *new_sig;
+		new_sig->sig_type = (sig->head_type & ~AZ_TYPE_MASK) | idx | AZ_FLAG_SIGNATURE;
+		/* The entry is write-before-publish (see types.h) */
+		tbl->slots[idx].parent_type = parent_type;
+		tbl->slots[idx].head_type = sig->head_type;
+		atomic_store_explicit (&tbl->slots[idx].sig, new_sig, memory_order_release);
         arikkei_dict_insert(&sig_dict, &new_sig, &new_sig);
 		AZ_SIGNATURE_UNLOCK();
 		return new_sig;
     }
     AZ_SIGNATURE_UNLOCK();
     return *known;
+}
+
+uint32_t
+az_signature_get_type (unsigned int head, unsigned int n_params, const uint32_t *params, unsigned int sig_flags)
+{
+	arikkei_return_val_if_fail (n_params <= 255, 0);
+	arikkei_return_val_if_fail (!n_params || params != NULL, 0);
+	uint32_t buf[260] = {0};
+	AZFunctionSignature *sig = (AZFunctionSignature *) buf;
+	sig->head_type = head;
+	sig->n_params = (uint8_t) n_params;
+	sig->sig_flags = (uint16_t) sig_flags;
+	if (n_params) memcpy (sig->params, params, n_params * sizeof (uint32_t));
+	const AZFunctionSignature *interned = signature_new_from_template (sig);
+	return interned ? interned->sig_type : 0;
+}
+
+const AZSignature *
+az_signature_from_type (unsigned int type)
+{
+	if (!(type & AZ_FLAG_SIGNATURE)) return NULL;
+	unsigned int idx = AZ_TYPE_SLOT(type);
+	/* Lock-free fast path: a release-published node is complete and permanent */
+	AZSigTable *tbl = atomic_load_explicit (&az_sig_table, memory_order_acquire);
+	if (idx < tbl->n_allocated) {
+		const AZSignature *sig = atomic_load_explicit (&tbl->slots[idx].sig, memory_order_acquire);
+		if (sig) return sig;
+	}
+	/* Stale snapshot or not yet interned: authoritative re-read under the interning lock */
+	AZ_SIGNATURE_LOCK();
+	tbl = atomic_load_explicit (&az_sig_table, memory_order_relaxed);
+	const AZSignature *sig = (idx < tbl->n_allocated) ? tbl->slots[idx].sig : NULL;
+	AZ_SIGNATURE_UNLOCK();
+	return sig;
+}
+
+AZClass *
+az_type_get_head_class (unsigned int type)
+{
+	if (type & AZ_FLAG_SIGNATURE) {
+		const AZSignature *sig = az_signature_from_type (type);
+		arikkei_return_val_if_fail (sig != NULL, NULL);
+		type = sig->head_type;
+	}
+	return AZ_CLASS_FROM_TYPE (type);
 }
 
 const AZFunctionSignature *

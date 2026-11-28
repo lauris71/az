@@ -30,12 +30,12 @@ verify_list(AZArrayList *alist, const unsigned int idx[], const unsigned int typ
         if (klass->instance_size <= 16) {
             TEST_ASSERT(impl == &klass->impl);
             if (!klass->instance_size) continue;
-            TEST_ASSERT(az_value_equals(&klass->impl, &val, (const AZValue *) buf));
+            TEST_ASSERT(az_value_is_identical(&klass->impl, &val, &klass->impl, (const AZValue *) buf));
         } else {
             TEST_ASSERT(impl == &AZBoxedValueKlass.klass.impl);
             AZBoxedValue *boxed = (AZBoxedValue *) val.block;
             TEST_ASSERT(boxed->klass == klass);
-            TEST_ASSERT(az_value_equals(&boxed->klass->impl, &boxed->val, (const AZValue *) buf));
+            TEST_ASSERT(az_value_is_identical(&boxed->klass->impl, &boxed->val, &boxed->klass->impl, (const AZValue *) buf));
         }
     }
 }

@@ -121,7 +121,9 @@ call_native (void (*func) (void), unsigned int ret_type, unsigned int n_args, co
     AZValue vals[32];
     unsigned int val_idx = 0;
     for (unsigned int i = 0; i < n_args; i++) {
-        val_idx += az_value_store_set (elems, i, vals, val_idx, arg_impls[i], az_value_get_inst(arg_impls[i], arg_vals[i]));
+        const AZImplementation *content_impl;
+        void *content_inst = az_value_get_inst(arg_impls[i], arg_vals[i], &content_impl);
+        val_idx += az_value_store_set (elems, i, vals, val_idx, content_impl, content_inst);
     }
     return az_function_invoke_native(func, sig, n_args, elems, vals, ret_impl, ret_val, ret_size, NULL) == AZ_OK;
 }

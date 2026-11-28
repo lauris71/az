@@ -42,10 +42,27 @@ az_type_get_parent_primitive (unsigned int type)
 	return AZ_CLASS_TYPE(klass);
 }
 
+uint32_t
+az_type_get_parent_type (unsigned int type)
+{
+	unsigned int idx = AZ_TYPE_SLOT(type);
+	if (AZ_TYPE_IS_SIGNATURE(type)) {
+		AZSigTable *tbl = atomic_load_explicit (&az_sig_table, memory_order_acquire);
+		if (idx >= tbl->n_allocated) return 0;
+		AZSigTableEntry *e = &tbl->slots[idx];
+		if (!atomic_load_explicit (&e->sig, memory_order_acquire)) return 0;
+		return e->parent_type;
+	}
+	AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_acquire);
+	if (idx >= tbl->n_allocated) return 0;
+	AZTypeTableEntry *e = &tbl->slots[idx];
+	if (!atomic_load_explicit (&e->klass, memory_order_acquire)) return 0;
+	return e->parent_type;
+}
+
 unsigned int
 az_type_is_a (unsigned int type, unsigned int to_type)
 {
-	AZClass *klass;
 #ifdef AZ_SAFETY_CHECKS
 	ENSURE_INITIALIZED();
 	arikkei_return_val_if_fail (az_type_is_valid(type), 0);
@@ -56,13 +73,22 @@ az_type_is_a (unsigned int type, unsigned int to_type)
 #endif
 	if (!type) return 0;
 	if (type == to_type) return 1;
-
-	klass = AZ_CLASS_FROM_TYPE(type);
-	while (klass->parent) {
-		if (klass->parent->impl.type == to_type) return 1;
-		klass = klass->parent;
+	/* Signature typecodes walk the head's chain for now (the full signature
+	 * lattice - erasure phase + mapped phase - is Phase 2) */
+	if (AZ_TYPE_IS_SIGNATURE(type)) type = AZ_CLASS_FROM_TYPE(type)->impl.type;
+	/* Lock-free table walk: every step acquire-loads the entry word (validating
+	 * the slot and ordering the write-before-publish parent_type) */
+	AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_acquire);
+	unsigned int idx = AZ_TYPE_SLOT(type);
+	for (;;) {
+		if (idx >= tbl->n_allocated) return 0;
+		AZTypeTableEntry *e = &tbl->slots[idx];
+		if (!atomic_load_explicit (&e->klass, memory_order_acquire)) return 0;
+		unsigned int parent = e->parent_type;
+		if (!parent) return 0;
+		if (parent == to_type) return 1;
+		idx = AZ_TYPE_SLOT(parent);
 	}
-	return 0;
 }
 
 unsigned int

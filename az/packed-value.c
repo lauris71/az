@@ -57,33 +57,22 @@ az_packed_value_set(AZPackedValue *dst, const AZImplementation *impl, void *inst
 		az_reference_unref ((AZReferenceClass *) dst->impl, dst->v.reference);
 	}
 	if (impl) {
-		az_value_set_from_inst(impl, &dst->v, inst);
+		az_value_set_raw(impl, &dst->v, inst);
 	}
 	dst->impl = impl;
 }
 
-void
+int
 az_packed_value_set_autobox(AZPackedValue *dst, const AZImplementation *impl, void *inst)
 {
 	if (dst->impl && AZ_IMPL_IS_REFERENCE(dst->impl) && dst->v.reference) {
 		az_reference_unref ((AZReferenceClass *) dst->impl, dst->v.reference);
 	}
-	if (impl) {
-		impl = az_value_set_from_inst_autobox(impl, &dst->v, AZ_PACKED_VALUE_MAX_SIZE, inst);
-	}
 	dst->impl = impl;
-}
-
-void
-az_packed_value_64_set_autobox(AZPackedValue64 *dst, const AZImplementation *impl, void *inst)
-{
-	if (dst->impl && AZ_IMPL_IS_REFERENCE(dst->impl) && dst->v.value.reference) {
-		az_reference_unref ((AZReferenceClass *) dst->impl, dst->v.value.reference);
-	}
 	if (impl) {
-		impl = az_value_set_from_inst_autobox(impl, &dst->v.value, 64, inst);
+		return az_value_set(impl, &dst->impl, &dst->v, AZ_PACKED_VALUE_MAX_SIZE, inst);
 	}
-	dst->impl = impl;
+	return AZ_OK;
 }
 
 void
@@ -97,25 +86,17 @@ az_packed_value_set_reference (AZPackedValue *val, unsigned int type, AZReferenc
 	if (ref) az_reference_ref (ref);
 }
 
-unsigned int
-az_packed_value_can_convert (const AZPackedValue *from, unsigned int to_type, AZConversionType conversion_type)
-{
-	/* Untyped null has no implementation - the type table handles it as NONE */
-	unsigned int from_type = (from->impl) ? AZ_PACKED_VALUE_TYPE (from) : AZ_TYPE_NONE;
-	return az_type_get_conversion_to (from_type, to_type) <= conversion_type;
-}
-
 AZConversionResult
-az_packed_value_convert (AZPackedValue *dst, const AZPackedValue *from, unsigned int to_type, AZConversionType conversion_type)
+az_packed_value_convert (AZPackedValue *dst, const AZImplementation *from_impl, const AZValue *from_val, unsigned int to_type, AZConversionType conversion_type)
 {
-	if (dst == from) {
+	if (from_val == &dst->v) {
 		/* In-place conversion consumes the old content */
-		return az_value_convert_in_place_autobox (&dst->impl, &dst->v, sizeof (dst->v), to_type, conversion_type);
+		return az_value_convert_in_place (&dst->impl, &dst->v, sizeof (dst->v), to_type, conversion_type);
 	}
 	/* Convert into scratch storage so dst is untouched unless the conversion succeeds */
 	AZPackedValue tmp;
 	const AZImplementation *tmp_impl;
-	AZConversionResult result = az_value_convert_autobox (&tmp_impl, &tmp.v, sizeof (tmp.v), from->impl, &from->v, to_type, conversion_type);
+	AZConversionResult result = az_value_convert (&tmp_impl, &tmp.v, sizeof (tmp.v), from_impl, from_val, to_type, conversion_type);
 	if (result == AZ_CONVERSION_FAILED) return result;
 	az_packed_value_clear (dst);
 	dst->impl = tmp_impl;

@@ -31,6 +31,7 @@ function_value_invoke (const AZFunctionImplementation *impl, void *inst, unsigne
 static void
 function_value_class_init (AZFunctionValueClass *klass)
 {
+	klass->klass.generic_idx = (uint16_t) az_function_generics_idx ();
 	az_class_declare_interface (&klass->klass, 0, AZ_TYPE_FUNCTION, offsetof(AZFunctionValueClass, function_impl), 0);
 	klass->function_impl.signature = fval_signature;
 	klass->function_impl.invoke = function_value_invoke;

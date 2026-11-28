@@ -16,8 +16,10 @@
 
 #include <az/base.h>
 #include <az/context.h>
+#include <az/extend.h>
 #include <az/convert.h>
 #include <az/instance.h>
+#include <az/boxed-interface.h>
 #include <az/object.h>
 #include <az/packed-value.h>
 #include <az/private.h>
@@ -38,9 +40,38 @@ AZ_CLASS_ALIGN AZInterfaceClass AZFunctionKlass = {
 	.implementation_init = NULL
 };
 
+static uint32_t
+function_generics_get_signature (const AZImplementation *impl, const void *inst)
+{
+	/* The query may arrive with the class implementation or the function
+	 * interface implementation - resolve the interface either way. Function
+	 * signatures are per-instance, so there is no answer without one. */
+	if (!inst) return 0;
+	void *f_inst;
+	const AZFunctionImplementation *fimpl =
+		(const AZFunctionImplementation *) az_instance_get_interface (impl, (void *) inst, AZ_TYPE_FUNCTION, &f_inst);
+	if (!fimpl) return 0;
+	const AZFunctionSignature *sig = az_function_get_signature (fimpl, f_inst);
+	return sig ? sig->sig_type : 0;
+}
+
+static const AZClassGenerics az_function_generics = {
+	.n_params = 0,
+	.get_signature = function_generics_get_signature,
+};
+
+unsigned int
+az_function_generics_idx (void)
+{
+	static unsigned int idx = 0;
+	if (!idx) idx = az_register_generics (&az_function_generics);
+	return idx;
+}
+
 void
 az_init_function_class (void)
 {
+	AZFunctionKlass.klass.generic_idx = (uint16_t) az_function_generics_idx ();
 	az_class_new_with_value(&AZFunctionKlass.klass);
 }
 
@@ -263,37 +294,9 @@ az_value_invoke_by_signature_va(const AZImplementation *impl, const AZValue *val
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (sig->n_params < 32, AZ_INVALID_VALUE);
 	AZFunctionInstance *f_inst;
-	AZFunctionImplementation *f_impl = (AZFunctionImplementation *) az_instance_get_interface (impl, az_value_get_inst(impl, val), AZ_TYPE_FUNCTION, (void **) &f_inst);
-	arikkei_return_val_if_fail (f_impl != NULL, AZ_INVALID_TYPE);
-
-	AZStoreElement elems[32];
-	AZValue vals[64];
-
-	va_list ap;
-	va_start(ap, ret_size);
-	unsigned int n_vals = function_build_arguments (sig, ap, elems, vals, 64);
-	va_end(ap);
-	if (n_vals <= 64) {
-		return az_function_invoke(f_impl, f_inst, AZ_SIGNATURE_N_ARGS(sig), elems, vals, ret_impl, ret_val, ret_size, ctx);
-	}
-	/* The values did not fit into the stack buffer - rebuild into a heap one */
-	AZValue *vptr = (AZValue *) arikkei_aligned_alloc(16, n_vals * sizeof(AZValue));
-	if (!vptr) return AZ_OUT_OF_MEMORY;
-	va_start(ap, ret_size);
-	function_build_arguments (sig, ap, elems, vptr, n_vals);
-	va_end(ap);
-	int result = az_function_invoke(f_impl, f_inst, AZ_SIGNATURE_N_ARGS(sig), elems, vptr, ret_impl, ret_val, ret_size, ctx);
-	arikkei_aligned_free(vptr);
-	return result;
-}
-
-int
-az_packed_value_invoke_by_signature_va (const AZPackedValue *pval, const AZFunctionSignature *sig, AZContext *ctx, const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, ...)
-{
-	arikkei_return_val_if_fail (pval != NULL, AZ_NULL_VALUE);
-	arikkei_return_val_if_fail (sig->n_params < 32, AZ_INVALID_VALUE);
-	AZFunctionInstance *f_inst;
-	AZFunctionImplementation *f_impl = (AZFunctionImplementation *) az_instance_get_interface (pval->impl, az_value_get_inst(pval->impl, &pval->v), AZ_TYPE_FUNCTION, (void **) &f_inst);
+	const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst(impl, val, &content_impl);
+	AZFunctionImplementation *f_impl = (AZFunctionImplementation *) az_instance_get_interface (content_impl, content_inst, AZ_TYPE_FUNCTION, (void **) &f_inst);
 	arikkei_return_val_if_fail (f_impl != NULL, AZ_INVALID_TYPE);
 
 	AZStoreElement elems[32];
@@ -559,8 +562,14 @@ az_function_invoke_native(void (*func) (void), const AZFunctionSignature *sig, u
 			/* Non-final types - [impl, pointer] */
 			/* fixme: null -> typed null - this should be handled by the caller */
 			if (!impl) impl = &klass->impl;
-			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) impl)) return AZ_INTERNAL_INCONSISTENCY;
-			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) az_value_get_inst (impl, val))) return AZ_INTERNAL_INCONSISTENCY;
+			const AZImplementation *arg_impl;
+			void *arg_inst = az_value_get_inst (impl, val, &arg_impl);
+			if (AZ_IMPL_TYPE(arg_impl) == AZ_TYPE_BOXED_INTERFACE) {
+				/* Native functions take naked interface views (controlled unbox) */
+				az_boxed_interface_unbox (&arg_impl, &arg_inst);
+			}
+			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) arg_impl)) return AZ_INTERNAL_INCONSISTENCY;
+			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) arg_inst)) return AZ_INTERNAL_INCONSISTENCY;
 		}
 	}
 
@@ -642,11 +651,8 @@ az_function_invoke_native(void (*func) (void), const AZFunctionSignature *sig, u
 	}
 	if (ret_val) {
 		/* Transfer to the caller buffer, boxing if the value does not fit */
-		if (ret_impl) {
-			*ret_impl = az_value_transfer_autobox (res_impl, ret_val, &tmp_ret.value, ret_size);
-		} else {
-			az_value_transfer_autobox (res_impl, ret_val, &tmp_ret.value, ret_size);
-		}
+		const AZImplementation *ignored_impl;
+		az_value_transfer (res_impl, ret_impl ? ret_impl : &ignored_impl, ret_val, ret_size, &tmp_ret.value);
 	} else if (ret_impl) {
 		*ret_impl = res_impl;
 	}
@@ -912,8 +918,14 @@ az_function_invoke_native(void (*func) (void), const AZFunctionSignature *sig, u
 			/* Non-final types - [impl, pointer] */
 			/* fixme: null -> typed null - this should be handled by the caller */
 			if (!impl) impl = &klass->impl;
-			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) impl)) return AZ_INTERNAL_INCONSISTENCY;
-			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) az_value_get_inst (impl, val))) return AZ_INTERNAL_INCONSISTENCY;
+			const AZImplementation *arg_impl;
+			void *arg_inst = az_value_get_inst (impl, val, &arg_impl);
+			if (AZ_IMPL_TYPE(arg_impl) == AZ_TYPE_BOXED_INTERFACE) {
+				/* Native functions take naked interface views (controlled unbox) */
+				az_boxed_interface_unbox (&arg_impl, &arg_inst);
+			}
+			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) arg_impl)) return AZ_INTERNAL_INCONSISTENCY;
+			if (!native_frame_push_gpr (&frame, &n_gpr, &stack_bytes, (uint64_t) (uintptr_t) arg_inst)) return AZ_INTERNAL_INCONSISTENCY;
 		}
 	}
 
@@ -997,11 +1009,8 @@ az_function_invoke_native(void (*func) (void), const AZFunctionSignature *sig, u
 	}
 	if (ret_val) {
 		/* Transfer to the caller buffer, boxing if the value does not fit */
-		if (ret_impl) {
-			*ret_impl = az_value_transfer_autobox (res_impl, ret_val, &tmp_ret.value, ret_size);
-		} else {
-			az_value_transfer_autobox (res_impl, ret_val, &tmp_ret.value, ret_size);
-		}
+		const AZImplementation *ignored_impl;
+		az_value_transfer (res_impl, ret_impl ? ret_impl : &ignored_impl, ret_val, ret_size, &tmp_ret.value);
 	} else if (ret_impl) {
 		*ret_impl = res_impl;
 	}
@@ -1190,8 +1199,14 @@ az_function_invoke_native(void (*func) (void), const AZFunctionSignature *sig, u
 			/* Non-final types - [impl, pointer] */
 			/* fixme: null -> typed null - this should be handled by the caller */
 			if (!impl) impl = &klass->impl;
-			if (!native_frame_push_gpr (&frame, &n_slots, &stack_bytes, (uint64_t) (uintptr_t) impl)) return AZ_INTERNAL_INCONSISTENCY;
-			if (!native_frame_push_gpr (&frame, &n_slots, &stack_bytes, (uint64_t) (uintptr_t) az_value_get_inst (impl, val))) return AZ_INTERNAL_INCONSISTENCY;
+			const AZImplementation *arg_impl;
+			void *arg_inst = az_value_get_inst (impl, val, &arg_impl);
+			if (AZ_IMPL_TYPE(arg_impl) == AZ_TYPE_BOXED_INTERFACE) {
+				/* Native functions take naked interface views (controlled unbox) */
+				az_boxed_interface_unbox (&arg_impl, &arg_inst);
+			}
+			if (!native_frame_push_gpr (&frame, &n_slots, &stack_bytes, (uint64_t) (uintptr_t) arg_impl)) return AZ_INTERNAL_INCONSISTENCY;
+			if (!native_frame_push_gpr (&frame, &n_slots, &stack_bytes, (uint64_t) (uintptr_t) arg_inst)) return AZ_INTERNAL_INCONSISTENCY;
 		}
 	}
 
@@ -1273,11 +1288,8 @@ az_function_invoke_native(void (*func) (void), const AZFunctionSignature *sig, u
 	}
 	if (ret_val) {
 		/* Transfer to the caller buffer, boxing if the value does not fit */
-		if (ret_impl) {
-			*ret_impl = az_value_transfer_autobox (res_impl, ret_val, &tmp_ret.value, ret_size);
-		} else {
-			az_value_transfer_autobox (res_impl, ret_val, &tmp_ret.value, ret_size);
-		}
+		const AZImplementation *ignored_impl;
+		az_value_transfer (res_impl, ret_impl ? ret_impl : &ignored_impl, ret_val, ret_size, &tmp_ret.value);
 	} else if (ret_impl) {
 		*ret_impl = res_impl;
 	}

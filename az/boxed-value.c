@@ -129,6 +129,7 @@ az_boxed_value_new(const AZClass *klass)
 	arikkei_return_val_if_fail (klass->instance_size > AZ_VALUE_MAX_SIZE, NULL);
 	unsigned int ext_size = (klass->instance_size > 16) ? klass->instance_size - 16 : 0;
 	AZBoxedValue *boxed = (AZBoxedValue *) az_instance_new_sized (AZ_TYPE_BOXED_VALUE, sizeof (AZBoxedValue) + ext_size);
+	if (!boxed) return NULL;
 	boxed->klass = klass;
 	az_instance_init(&klass->impl, &boxed->val);
 	return boxed;
@@ -143,8 +144,9 @@ az_boxed_value_new_from_inst (const AZClass *klass, void *inst)
 	arikkei_return_val_if_fail (klass->instance_size > AZ_VALUE_MAX_SIZE, NULL);
 	unsigned int ext_size = (klass->instance_size > 16) ? klass->instance_size - 16 : 0;
 	AZBoxedValue *boxed = (AZBoxedValue *) az_instance_new_sized (AZ_TYPE_BOXED_VALUE, sizeof (AZBoxedValue) + ext_size);
+	if (!boxed) return NULL;
 	boxed->klass = klass;
-	az_value_set_from_inst (&klass->impl, &boxed->val, inst);
+	az_value_set_raw (&klass->impl, &boxed->val, inst);
 	return boxed;
 }
 
@@ -157,179 +159,207 @@ az_boxed_value_new_from_val (const AZClass *klass, const AZValue *val)
 	arikkei_return_val_if_fail (klass->instance_size > AZ_VALUE_MAX_SIZE, NULL);
 	unsigned int ext_size = (klass->instance_size > 16) ? klass->instance_size - 16 : 0;
 	AZBoxedValue *boxed = (AZBoxedValue *) az_instance_new_sized (AZ_TYPE_BOXED_VALUE, sizeof (AZBoxedValue) + ext_size);
+	if (!boxed) return NULL;
 	boxed->klass = klass;
-	az_value_copy (&klass->impl, &boxed->val, val);
+	az_value_copy_raw (&klass->impl, &boxed->val, val);
 	return boxed;
 }
 
-const AZImplementation *
-az_value_init_autobox(const AZImplementation *impl, AZValue *dst, unsigned int size)
+int
+az_value_init (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size)
 {
+	arikkei_return_val_if_fail (dst_impl != NULL, AZ_NULL_DESTINATION);
+	arikkei_return_val_if_fail (dst != NULL, AZ_NULL_DESTINATION);
 	if (impl) {
 		AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
 		if (AZ_CLASS_IS_VALUE(klass)) {
-			if (klass->instance_size > size) {
-				/* Value type that does not fit into dst, box */
-				dst->block = az_boxed_value_new_from_val(klass, NULL);
-				impl = AZ_BOXED_VALUE_IMPL;
+			if (klass->instance_size > dst_size) {
+				/* Value type that does not fit into dst, box (default-initialized content) */
+				AZBoxedValue *boxed = az_boxed_value_new (klass);
+				if (!boxed) return AZ_OUT_OF_MEMORY;
+				dst->block = boxed;
+				*dst_impl = AZ_BOXED_VALUE_IMPL;
 			} else {
 				az_instance_init(impl, dst);
+				*dst_impl = impl;
 			}
 		} else {
+			/* Block/reference types initialize to a null pointer */
 			dst->block = NULL;
+			*dst_impl = impl;
 		}
 	} else {
 		/* Untyped null */
 		az_value_set_null (dst);
+		*dst_impl = NULL;
 	}
-	return impl;
+	return AZ_OK;
 }
 
-const AZImplementation *
-az_value_transfer_autobox(const AZImplementation *impl, AZValue *dst, AZValue *src, unsigned int size)
+int
+az_value_transfer (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size, AZValue *src)
 {
+	arikkei_return_val_if_fail (dst_impl != NULL, AZ_NULL_DESTINATION);
+	arikkei_return_val_if_fail (dst != NULL, AZ_NULL_DESTINATION);
 	if (dst == src) {
 		/* In-place size normalization: the result obeys the size argument
 		 * (all structs <= size are in plain form, bigger ones are boxed) */
 		if (impl) {
 			AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
-			if (AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > size)) {
+			if (AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > dst_size)) {
 				/* Big value does not fit - box it in place */
-				dst->block = az_boxed_value_new_from_val (klass, src);
-				return AZ_BOXED_VALUE_IMPL;
-			}
-			if ((klass == (AZClass *) &AZBoxedValueKlass) && (((AZBoxedValue *) src->block)->klass->instance_size <= size)) {
+				AZBoxedValue *boxed = az_boxed_value_new_from_val (klass, src);
+				if (!boxed) return AZ_OUT_OF_MEMORY;
+				dst->block = boxed;
+				impl = AZ_BOXED_VALUE_IMPL;
+			} else if ((klass == (AZClass *) &AZBoxedValueKlass) && (((AZBoxedValue *) src->block)->klass->instance_size <= dst_size)) {
 				/* Boxed content that fits - unbox to plain form in place */
 				AZBoxedValue *boxed = (AZBoxedValue *) src->block;
-				const AZImplementation *content_impl = &boxed->klass->impl;
-				az_value_copy (content_impl, dst, &boxed->val);
+				impl = &boxed->klass->impl;
+				az_value_copy_raw (impl, dst, &boxed->val);
 				az_boxed_value_unref (boxed);
-				return content_impl;
 			}
 		}
 		/* Self-transfer is otherwise a no-op */
-		return impl;
+		*dst_impl = impl;
+		return AZ_OK;
 	}
 	if (impl) {
 		AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
-		if (AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > size)) {
-			// Value type that does not fit into dst, box
-			dst->block = az_boxed_value_new_from_val(klass, src);
+		if (AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > dst_size)) {
+			/* Value type that does not fit into dst, box */
+			AZBoxedValue *boxed = az_boxed_value_new_from_val(klass, src);
+			if (!boxed) return AZ_OUT_OF_MEMORY;
+			dst->block = boxed;
 			/* Clear the source value with its own implementation */
 			az_value_clear(&klass->impl, src);
 			impl = AZ_BOXED_VALUE_IMPL;
-		} else if ((klass == (AZClass *) &AZBoxedValueKlass) && (((AZBoxedValue *) src->block)->klass->instance_size <= size)) {
-			// Boxed value that fits into dst, unbox
+		} else if ((klass == (AZClass *) &AZBoxedValueKlass) && (((AZBoxedValue *) src->block)->klass->instance_size <= dst_size)) {
+			/* Boxed value that fits into dst, unbox */
 			AZBoxedValue *boxed = (AZBoxedValue *) src->block;
 			impl = &boxed->klass->impl;
-			az_value_copy(impl, dst, &boxed->val);
+			az_value_copy_raw(impl, dst, &boxed->val);
 			/* Release the box (the content was moved out) */
 			az_boxed_value_unref (boxed);
 		} else {
-			az_value_transfer(impl, dst, src);
+			az_value_transfer_raw(impl, dst, src);
 		}
 	} else {
 		/* Untyped null */
 		az_value_set_null (dst);
 	}
-	return impl;
+	*dst_impl = impl;
+	return AZ_OK;
 }
 
-const AZImplementation *
-az_value_copy_autobox(const AZImplementation *impl, AZValue *dst, const AZValue *src, unsigned int size)
+int
+az_value_copy (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size, const AZValue *src)
 {
+	arikkei_return_val_if_fail (dst_impl != NULL, AZ_NULL_DESTINATION);
+	arikkei_return_val_if_fail (dst != NULL, AZ_NULL_DESTINATION);
 	/* Self-copy is a caller error (a copy must leave src intact) - warn and no-op */
-	arikkei_return_val_if_fail (dst != src, impl);
+	arikkei_return_val_if_fail (dst != src, AZ_INVALID_VALUE);
 	if (impl) {
 		AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
-		if (impl && AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > size)) {
-			// Value type that does not fit into dst, box
-			dst->block = az_boxed_value_new_from_val(klass, src);
+		if (AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > dst_size)) {
+			/* Value type that does not fit into dst, box */
+			AZBoxedValue *boxed = az_boxed_value_new_from_val(klass, src);
+			if (!boxed) return AZ_OUT_OF_MEMORY;
+			dst->block = boxed;
 			impl = AZ_BOXED_VALUE_IMPL;
-		} else if ((klass == (AZClass *) &AZBoxedValueKlass) && (((AZBoxedValue *) src->block)->klass->instance_size <= size)) {
-			// Boxed value that fits into dst, unbox
+		} else if ((klass == (AZClass *) &AZBoxedValueKlass) && (((AZBoxedValue *) src->block)->klass->instance_size <= dst_size)) {
+			/* Boxed value that fits into dst, unbox */
 			AZBoxedValue *boxed = (AZBoxedValue *) src->block;
 			impl = &boxed->klass->impl;
-			az_value_copy(impl, dst, &boxed->val);
+			az_value_copy_raw(impl, dst, &boxed->val);
 		} else {
-			az_value_copy(impl, dst, src);
+			az_value_copy_raw(impl, dst, src);
 		}
 	} else {
 		/* Untyped null */
 		az_value_set_null (dst);
 	}
-	return impl;
+	*dst_impl = impl;
+	return AZ_OK;
 }
 
-const AZImplementation *
-az_value_set_from_inst_autobox(const AZImplementation *impl, AZValue *dst, unsigned int size, void *inst)
+int
+az_value_set (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size, void *inst)
 {
+	arikkei_return_val_if_fail (dst_impl != NULL, AZ_NULL_DESTINATION);
+	arikkei_return_val_if_fail (dst != NULL, AZ_NULL_DESTINATION);
 	if (impl) {
 		AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
-		if (AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > size)) {
-			dst->block = az_boxed_value_new_from_inst(klass, inst);
-			impl = AZ_BOXED_VALUE_IMPL;
+		if (AZ_CLASS_IS_VALUE(klass) && (klass->instance_size > dst_size)) {
+			/* Value type that does not fit into dst, box */
+			AZBoxedValue *boxed = az_boxed_value_new_from_inst(klass, inst);
+			if (!boxed) return AZ_OUT_OF_MEMORY;
+			dst->block = boxed;
+			*dst_impl = AZ_BOXED_VALUE_IMPL;
 		} else {
-			az_value_set_from_inst(impl, dst, inst);
+			az_value_set_raw(impl, dst, inst);
+			*dst_impl = impl;
 		}
 	} else {
 		/* Untyped null */
 		az_value_set_null (dst);
+		*dst_impl = NULL;
 	}
-	return impl;
+	return AZ_OK;
 }
 
-const AZImplementation *
-az_value_get_inst_autobox (const AZImplementation *impl, const AZValue *val, void **inst)
+void *
+az_value_get_inst (const AZImplementation *impl, const AZValue *val, const AZImplementation **dst_impl)
 {
+	arikkei_return_val_if_fail (dst_impl != NULL, NULL);
 	if (impl == (AZImplementation *) &AZBoxedValueKlass) {
-		*inst = &((AZBoxedValue *) val->block)->val;
-		impl = &((AZBoxedValue *) val->block)->klass->impl;
+		/* Boxed value - the content is the instance */
+		AZBoxedValue *boxed = (AZBoxedValue *) val->block;
+		*dst_impl = &boxed->klass->impl;
+		return &boxed->val;
 	} else if (impl && (AZ_IMPL_IS_BLOCK(impl))) {
-		*inst = val->block;
+		/* Blocks, including boxed interfaces - the box is the handle */
+		*dst_impl = impl;
+		return val->block;
 	} else {
-		*inst = (void *) val;
+		*dst_impl = impl;
+		return (void *) val;
 	}
-	return impl;
 }
 
 unsigned int
-az_value_equals_autobox (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs)
+az_value_is_identical (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs)
 {
-	if (lhs_impl == &AZBoxedValueKlass.klass.impl) {
+	/* Unbox boxed values (the content is the instance) and forward */
+	if (lhs_impl == (const AZImplementation *) &AZBoxedValueKlass) {
 		AZBoxedValue *boxed = (AZBoxedValue *) lhs->block;
 		lhs_impl = &boxed->klass->impl;
 		lhs = &boxed->val;
 	}
-	if (rhs_impl == &AZBoxedValueKlass.klass.impl) {
+	if (rhs_impl == (const AZImplementation *) &AZBoxedValueKlass) {
 		AZBoxedValue *boxed = (AZBoxedValue *) rhs->block;
 		rhs_impl = &boxed->klass->impl;
 		rhs = &boxed->val;
 	}
-	if (lhs_impl != rhs_impl) return 0;
-	if (AZ_IMPL_IS_BLOCK(lhs_impl)) {
-		return lhs->block == rhs->block;
-	} else if (AZ_IMPL_IS_VALUE(lhs_impl)) {
-		AZClass *klass = AZ_CLASS_FROM_IMPL(lhs_impl);
-		if (klass->instance_size) return !memcmp (lhs, rhs, klass->instance_size);
-	}
-	return 0;
+	const void *l_inst = (!lhs_impl || AZ_IMPL_IS_BLOCK(lhs_impl)) ? (const void *) lhs->block : (const void *) lhs;
+	const void *r_inst = (!rhs_impl || AZ_IMPL_IS_BLOCK(rhs_impl)) ? (const void *) rhs->block : (const void *) rhs;
+	return az_instance_is_identical (lhs_impl, l_inst, rhs_impl, r_inst);
 }
 
 unsigned int
-az_value_equals_instance_autobox (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const void *rhs)
+az_value_is_identical_to_inst (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const void *rhs)
 {
-	if (lhs_impl == &AZBoxedValueKlass.klass.impl) {
+	/* Unbox boxed values (the content is the instance) and forward */
+	if (lhs_impl == (const AZImplementation *) &AZBoxedValueKlass) {
 		AZBoxedValue *boxed = (AZBoxedValue *) lhs->block;
 		lhs_impl = &boxed->klass->impl;
 		lhs = &boxed->val;
 	}
-	if (lhs_impl != rhs_impl) return 0;
-	if (AZ_IMPL_IS_BLOCK(lhs_impl)) {
-		return lhs->block == rhs;
-	} else if (AZ_IMPL_IS_VALUE(lhs_impl)) {
-		AZClass *klass = AZ_CLASS_FROM_IMPL(lhs_impl);
-		if (klass->instance_size) return !memcmp (lhs, rhs, klass->instance_size);
+	if (rhs_impl == (const AZImplementation *) &AZBoxedValueKlass) {
+		AZBoxedValue *boxed = (AZBoxedValue *) rhs;
+		rhs_impl = &boxed->klass->impl;
+		rhs = &boxed->val;
 	}
-	return 0;
+	const void *l_inst = (!lhs_impl || AZ_IMPL_IS_BLOCK(lhs_impl)) ? (const void *) lhs->block : (const void *) lhs;
+	return az_instance_is_identical (lhs_impl, l_inst, rhs_impl, rhs);
 }

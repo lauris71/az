@@ -63,7 +63,7 @@ void az_field_setup_stored (AZField *prop, const uint8_t *key, unsigned int type
 	prop->flags |= ((write & AZ_FIELD_MASK_WRITE) << AZ_FIELD_SHIFT_WRITE);
 	prop->value.impl = NULL;
 	if (impl) {
-		prop->value.impl = az_value_set_from_inst_autobox(impl, &prop->value.v, AZ_VALUE_MAX_SIZE, inst);
+		az_value_set (impl, &prop->value.impl, &prop->value.v, AZ_VALUE_MAX_SIZE, inst);
 	}
 }
 

@@ -13,6 +13,7 @@
 
 typedef struct _AZIFEntry AZIFEntry;
 typedef struct _AZInstanceAllocator AZInstanceAllocator;
+typedef struct _AZClassGenerics AZClassGenerics;
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,7 +75,7 @@ struct _AZImplementation {
  * Value type (struct) requirements
  *
  * Value instances are copied with plain memcpy and compared with memcmp
- * (az_value_copy/az_value_transfer/az_value_equals) and are cleared without
+ * (az_value_copy/az_value_transfer/az_value_is_identical) and are cleared without
  * running any destructor (az_value_clear). Therefore a value class:
  *
  * - has to be trivially copiable: the instance may not own references and may
@@ -121,6 +122,33 @@ struct _AZIFEntry {
  * code. The iteration function echoes the value: AZ_OK if everything was
  * iterated, the callback's stop token or the error code.
  */
+
+/*
+ * Generic manipulation data (side table)
+ *
+ * Only a small subset of classes is parameterizable or signature-carrying, so
+ * the data lives beside the class: AZClass::generic_idx indexes the az_generics
+ * table (0 = no generic manipulation). Registered during class construction
+ * (az_register_generics) and immutable afterwards, like delegates and allocators.
+ */
+struct _AZClassGenerics {
+	/* Generic parameter count (0 = not parameterizable; the entry may still answer instance signatures) */
+	uint8_t n_params;
+	/* Length of parent_param_map = the parent's param count (0 = plain parent) */
+	uint8_t parent_map_len;
+	/* Parent parameterization: the parent's params as indices into own params
+	 * ([1] for map<K,V> -> collection<V>) */
+	const uint8_t *parent_param_map;
+	/* Interface entry parameterizations (blob + per-entry offsets into ifaces_self) */
+	const uint8_t *iface_maps;
+	const uint8_t *iface_map_off;
+	/* Instance-side signature query (class-specific provenance); 0 = none */
+	uint32_t (*get_signature) (const AZImplementation *impl, const void *inst);
+	/* Escape hatch for computed parameterized parents (NULL = declarative maps) */
+	unsigned int (*get_parent_sig) (const AZClass *klass, const uint32_t *params, unsigned int n_params);
+	/* Materialization hook: an existing plain typecode, or 0 */
+	unsigned int (*materialize) (const AZClass *klass, unsigned int n_params, const uint32_t *params);
+};
 
 /*
  * Class construction and circular type references
@@ -223,6 +251,14 @@ struct _AZClass {
 	uint16_t _reserved;
 
 	/* ---- End of the first (hot) 64 bytes ---- */
+
+	/**
+	 * @brief Index into the class generics table (0 = no generic manipulation)
+	 *
+	 * Cold: consulted at signature interning/resolution and by the generic
+	 * queries, never on the instance hot paths.
+	 */
+	uint16_t generic_idx;
 
 	/**
 	* @brief Get property value

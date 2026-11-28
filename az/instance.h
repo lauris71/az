@@ -129,6 +129,33 @@ unsigned int az_instance_is_a(const AZImplementation *impl, void *inst, unsigned
  */
 unsigned int az_instance_implements(const AZImplementation *impl, void *inst, unsigned int type);
 
+/**
+ * @brief Test two instances for identity
+ *
+ * Identity is bitwise equality of the instance data (values) or pointer
+ * equality (blocks); real equality is the job of a future AZClass::equals
+ * virtual. Boxed interfaces are dug into: their identity is the presented
+ * view plus the container (the container pointer for reference containers,
+ * the container data for value containers).
+ *
+ * Note: comparing naked interface views of value types is not reliable - the
+ * view pointers are interior to independent copies, so equal copies report as
+ * distinct. Box at least one side for data identity.
+ *
+ * Nulls: (NULL, *) is the untyped null (the instance is not checked at all)
+ * and is identical only to another untyped null; (impl, NULL) is a typed null,
+ * identical to another typed null iff the implementations match. A typed null
+ * of boxed interface type presents no view and is therefore only identical to
+ * another one - never to a real box or a naked view.
+ *
+ * @param lhs_impl the left instance implementation
+ * @param lhs the left instance
+ * @param rhs_impl the right instance implementation
+ * @param rhs the right instance
+ * @return 1 if identical, 0 if not
+ */
+unsigned int az_instance_is_identical (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs);
+
 int64_t az_instance_serialize (const AZImplementation *impl, void *inst, uint8_t *d, uint64_t dlen);
 /**
  * @brief writes a string representation of instance to the buffer
@@ -204,6 +231,20 @@ az_instance_get_interface_from_type (unsigned int type, void *inst, unsigned int
 {
 	return az_instance_get_interface(AZ_IMPL_FROM_TYPE(type), inst, if_type, if_inst);
 }
+
+/**
+ * @brief Get the signature typecode of an instance
+ *
+ * The generic instance-side signature query: dispatches through the class's
+ * AZClassGenerics::get_signature (class-specific provenance - e.g. functions
+ * answer with their declared signature). Instances of classes without generic
+ * manipulation data have no signature.
+ *
+ * @param impl The type implementation
+ * @param inst The type instance
+ * @return the signature typecode, or 0 if the instance has no signature
+ */
+uint32_t az_instance_get_signature (const AZImplementation *impl, const void *inst);
 
 
 #ifdef __cplusplus

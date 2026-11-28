@@ -57,44 +57,13 @@ static inline void
 az_packed_value_init(AZPackedValue *dst, const AZImplementation *impl)
 {
 	dst->impl = impl;
-	az_value_init(impl, &dst->v);
+	az_value_init_raw(impl, &dst->v);
 }
 
-static inline void
+static inline int
 az_packed_value_init_autobox(AZPackedValue *dst, const AZImplementation *impl)
 {
-	az_value_init_autobox(impl, &dst->v, AZ_PACKED_VALUE_MAX_SIZE);
-}
-
-static inline void
-az_packed_value_64_init_autobox(AZPackedValue64 *dst, const AZImplementation *impl)
-{
-	az_value_init_autobox(impl, &dst->packed_val.v, 64);
-}
-
-static inline void *
-az_packed_value_get_inst(AZPackedValue *val)
-{
-	return az_value_get_inst(val->impl, &val->v);
-}
-
-static inline const AZImplementation *
-az_packed_value_get_inst_autobox(AZPackedValue *val, void **inst)
-{
-	return az_value_get_inst_autobox(val->impl, &val->v, inst);
-}
-
-static inline const AZImplementation *
-az_value_set_from_packed_value (AZValue *dst_val, const AZPackedValue *src)
-{
-	az_value_copy (src->impl, dst_val, &src->v);
-	return src->impl;
-}
-
-static inline const AZImplementation *
-az_value_set_from_packed_value_autobox (AZValue *dst_val, const AZPackedValue *src, unsigned int size)
-{
-	return az_value_copy_autobox (src->impl, dst_val, &src->v, size);
+	return az_value_init(impl, &dst->impl, &dst->v, AZ_PACKED_VALUE_MAX_SIZE);
 }
 
 static inline void
@@ -111,7 +80,7 @@ void az_packed_value_set(AZPackedValue *dst, const AZImplementation *impl, void 
 static inline void
 az_packed_value_set_from_val(AZPackedValue *dst, const AZImplementation *impl, const AZValue *val)
 {
-	az_packed_value_set(dst, impl, az_value_get_inst(impl, val));
+	az_packed_value_set(dst, impl, az_value_get_inst_raw(impl, val));
 }
 
 static inline void az_packed_value_set_from_type(AZPackedValue *dst, unsigned int type, void *inst)
@@ -119,12 +88,12 @@ static inline void az_packed_value_set_from_type(AZPackedValue *dst, unsigned in
 	az_packed_value_set(dst, AZ_IMPL_FROM_TYPE(type), inst);
 }
 
-void az_packed_value_set_autobox(AZPackedValue *dst, const AZImplementation *impl, void *inst);
+int az_packed_value_set_autobox(AZPackedValue *dst, const AZImplementation *impl, void *inst);
 
 static inline void
 az_packed_value_set_from_val_autobox(AZPackedValue *dst, const AZImplementation *impl, const AZValue *val)
 {
-	az_packed_value_set_autobox(dst, impl, az_value_get_inst(impl, val));
+	az_packed_value_set_autobox(dst, impl, az_value_get_inst_raw(impl, val));
 }
 
 static inline void az_packed_value_set_from_type_autobox(AZPackedValue *dst, unsigned int type, void *inst)
@@ -132,33 +101,33 @@ static inline void az_packed_value_set_from_type_autobox(AZPackedValue *dst, uns
 	az_packed_value_set_autobox(dst, AZ_IMPL_FROM_TYPE(type), inst);
 }
 
-void az_packed_value_64_set_autobox(AZPackedValue64 *dst, const AZImplementation *impl, void *inst);
-
+/**
+ * @brief Set a packed value to a copy of the source, releasing the old content
+ *
+ * @param dst the destination value (previously initialized)
+ * @param src_impl the source implementation (NULL for untyped null)
+ * @param src the source value
+ */
 static inline void
-az_packed_value_64_set_from_val_autobox(AZPackedValue64 *dst, const AZImplementation *impl, const AZValue *val)
+az_packed_value_copy (AZPackedValue *dst, const AZImplementation *src_impl, const AZValue *src)
 {
-	az_packed_value_64_set_autobox(dst, impl, az_value_get_inst(impl, val));
-}
-
-static inline void
-az_packed_value_64_set_from_type_autobox(AZPackedValue64 *dst, unsigned int type, void *inst)
-{
-	az_packed_value_64_set_autobox(dst, AZ_IMPL_FROM_TYPE(type), inst);
-}
-
-static inline void
-az_packed_value_copy (AZPackedValue *dst, const AZPackedValue *src)
-{
-	if (dst == src) return;
-	if (src->impl && AZ_IMPL_IS_REFERENCE(src->impl) && src->v.reference) {
-		az_reference_ref (src->v.reference);
+	if (src == &dst->v) return;
+	if (src_impl && AZ_IMPL_IS_REFERENCE(src_impl) && src->reference) {
+		az_reference_ref (src->reference);
 	}
 	if (dst->impl && AZ_IMPL_IS_REFERENCE(dst->impl) && dst->v.reference) {
 		az_reference_unref ((AZReferenceClass *) dst->impl, dst->v.reference);
 	}
-	*dst = *src;
+	dst->impl = src_impl;
+	dst->v = *src;
 }
 
+/**
+ * @brief Move the content of a packed value, releasing the old content of dst
+ *
+ * The source is passed as a packed value because it is invalidated
+ * (a move has to clear the source container).
+ */
 static inline void
 az_packed_value_transfer(AZPackedValue *dst, AZPackedValue *src)
 {
@@ -269,32 +238,22 @@ az_packed_value_transfer_string (AZPackedValue *value, AZString *str)
 	value->v.string = str;
 }
 
-/**
- * @brief Check whether a packed value can be converted to the given type
- *
- * Frontend to az_type_get_conversion_to - the conversion is allowed when
- * az_type_get_conversion_to (from_type, to_type) <= @c conversion_type.
- *
- * @param from the source value (NULL implementation = untyped null)
- * @param to_type the target type
- * @param conversion_type the maximum allowed conversion category
- * @return non-zero if the conversion is allowed
- */
-unsigned int az_packed_value_can_convert (const AZPackedValue *from, unsigned int to_type, AZConversionType conversion_type);
+
 /**
  * @brief Convert a packed value to the given type
  *
- * Frontend to az_value_convert_autobox. The old content of @c dst is released
+ * Frontend to az_value_convert. The old content of @c dst is released
  * and @c dst is left untouched if the conversion fails. In-place conversion
  * (@c dst == @c from) consumes the old content.
  *
- * @param dst the destination value
- * @param from the source value (NULL implementation = untyped null)
+ * @param dst the destination value (previously initialized)
+ * @param from_impl the source implementation (NULL for untyped null)
+ * @param from_val the source value
  * @param to_type the target type
  * @param conversion_type the maximum allowed conversion category
  * @return the conversion result (AZ_CONVERSION_EXACT/ROUNDED/CLAMPED/FAILED)
  */
-AZConversionResult az_packed_value_convert (AZPackedValue *dst, const AZPackedValue *from, unsigned int to_type, AZConversionType conversion_type);
+AZConversionResult az_packed_value_convert (AZPackedValue *dst, const AZImplementation *from_impl, const AZValue *from_val, unsigned int to_type, AZConversionType conversion_type);
 
 static inline void
 az_packed_value_set_from_type_value (AZPackedValue *dst, unsigned int type, const AZValue *val)
@@ -305,19 +264,7 @@ az_packed_value_set_from_type_value (AZPackedValue *dst, unsigned int type, cons
 #define az_packed_value_set_from_impl_value az_packed_value_set_from_val
 #define az_packed_value_set_from_impl_instance az_packed_value_set
 
-/**
- * @brief Invoke function stored in packed value
- * 
- * @param pval The packed value
- * @param sig The caller signature (how varargs will be interpreted)
- * @param ctx The excution context
- * @param ret_impl A pointer to the implementation of the returned value
- * @param ret_val A pointer to the returned value buffer
- * @param ret_size The size of the return value buffer (larger results are boxed)
- * @param ... 
- * @return AZ_OK or error/exception code
- */
-int az_packed_value_invoke_by_signature_va (const AZPackedValue *pval, const AZFunctionSignature *sig, AZContext *ctx, const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, ...);
+
 
 #ifdef __cplusplus
 };

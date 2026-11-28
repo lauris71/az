@@ -33,6 +33,21 @@ az_register_allocator (const AZInstanceAllocator *allocator)
 	return idx;
 }
 
+/* Index 0 is reserved (no generics) */
+const AZClassGenerics *az_generics[AZ_MAX_CLASS_GENERICS] = { NULL };
+static unsigned int az_num_generics = 1;
+
+unsigned int
+az_register_generics (const AZClassGenerics *generics)
+{
+	/* Library internal - a failure here is a programming error */
+	assert (generics != NULL);
+	assert (az_num_generics < AZ_MAX_CLASS_GENERICS);
+	unsigned int idx = az_num_generics++;
+	az_generics[idx] = generics;
+	return idx;
+}
+
 /* Index 0 is the default (no delegation) */
 const AZClassDelegate *az_delegates[AZ_MAX_CLASS_DELEGATES] = { NULL };
 static unsigned int az_num_delegates = 1;
@@ -87,53 +102,99 @@ struct _AZTypeDescriptor {
 
 #if defined(AZ_GLOBALS_STATIC)
 	static mtx_t mutex;
-	_Atomic(uintptr_t) az_types[AZ_MAX_TYPES];
+	/* The storage matches the AZTypeTable layout: header + inline slots */
+	static struct {
+		uint32_t n_allocated;
+		uint32_t _reserved;
+		AZTypeTableEntry slots[AZ_MAX_TYPES];
+	} az_static_table = { AZ_MAX_TYPES, 0 };
 	_Atomic unsigned int az_num_types = 0;
 	#define REGISTRY_LOCK() mtx_lock(&mutex)
 	#define REGISTRY_UNLOCK() mtx_unlock(&mutex)
-	static inline void ensure_type (void) {}
-	static inline uintptr_t slot_load (unsigned int idx) {
-		return atomic_load_explicit (&az_types[idx], memory_order_acquire);
-	}
-	static inline void slot_store (unsigned int idx, uintptr_t p) {
-		atomic_store_explicit (&az_types[idx], p, memory_order_release);
+	static inline void ensure_type (void) {
+		/* Library internal - a failure here is a programming error */
+		assert (az_num_types < AZ_MAX_TYPES);
 	}
 #elif defined(AZ_GLOBALS_SINGLE_THREAD)
-	uintptr_t *az_types = NULL;
+	static struct {
+		uint32_t n_allocated;
+		uint32_t _reserved;
+		AZTypeTableEntry slots[1];
+	} az_static_table = { 0, 0 };
 	unsigned int az_num_types = 0;
-	static unsigned int az_num_types_allocated = 0;
 	#define REGISTRY_LOCK()
 	#define REGISTRY_UNLOCK()
-	static inline void ensure_type (void) {
-		if (az_num_types >= az_num_types_allocated) {
-			unsigned int old_allocated = az_num_types_allocated;
-			az_num_types_allocated += 32;
-			az_types = (uintptr_t *) realloc (az_types, az_num_types_allocated * sizeof(uintptr_t));
-			/* New slots have to be NULL: NULL denotes "not registered" */
-			memset (az_types + old_allocated, 0, 32 * sizeof (uintptr_t));
-		}
-	}
-	static inline uintptr_t slot_load (unsigned int idx) { return az_types[idx]; }
-	static inline void slot_store (unsigned int idx, uintptr_t p) { az_types[idx] = p; }
 #elif defined(AZ_GLOBALS_MULTI_THREAD)
 	static mtx_t mutex;
-	static uintptr_t *az_types = NULL;
+	static struct {
+		uint32_t n_allocated;
+		uint32_t _reserved;
+		AZTypeTableEntry slots[1];
+	} az_static_table = { 0, 0 };
 	static unsigned int az_num_types = 0;
-	static unsigned int az_num_types_allocated = 0;
 	#define REGISTRY_LOCK() mtx_lock(&mutex)
 	#define REGISTRY_UNLOCK() mtx_unlock(&mutex)
-	static inline void ensure_type (void) {
-		if (az_num_types >= az_num_types_allocated) {
-			unsigned int old_allocated = az_num_types_allocated;
-			az_num_types_allocated += 32;
-			az_types = (uintptr_t *) realloc (az_types, az_num_types_allocated * sizeof(uintptr_t));
-			/* New slots have to be NULL: NULL denotes "not registered" */
-			memset (az_types + old_allocated, 0, 32 * sizeof (uintptr_t));
-		}
-	}
-	static inline uintptr_t slot_load (unsigned int idx) { return az_types[idx]; }
-	static inline void slot_store (unsigned int idx, uintptr_t p) { az_types[idx] = p; }
+	/* Abandoned tables are never freed during the run (bounded: doubling growth) */
+	typedef struct _AZTypeTableGarbage AZTypeTableGarbage;
+	struct _AZTypeTableGarbage { AZTypeTableGarbage *next; AZTypeTable *table; };
+	static AZTypeTableGarbage *az_type_garbage = NULL;
 #endif
+
+#define AZ_INITIAL_TABLE ((AZTypeTable *) &az_static_table)
+
+/* The live table; growth installs a new table and abandons the old one (see types.h) */
+_Atomic(AZTypeTable *) az_type_table = AZ_INITIAL_TABLE;
+
+#if defined(AZ_GLOBALS_SINGLE_THREAD) || defined(AZ_GLOBALS_MULTI_THREAD)
+/* The registry lock is held by the caller (MT), or there are no threads (ST) */
+static void
+table_grow (void)
+{
+	AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_relaxed);
+	unsigned int new_allocated = tbl->n_allocated ? tbl->n_allocated * 2 : AZ_NUM_BASE_TYPES + 32;
+	AZTypeTable *new_tbl = (AZTypeTable *) calloc (1, sizeof (AZTypeTable) + new_allocated * sizeof (AZTypeTableEntry));
+	new_tbl->n_allocated = new_allocated;
+	if (tbl->n_allocated) memcpy (new_tbl->slots, tbl->slots, tbl->n_allocated * sizeof (AZTypeTableEntry));
+	/* Release: an acquire reader either sees the old snapshot or the new table */
+	atomic_store_explicit (&az_type_table, new_tbl, memory_order_release);
+	if (tbl != AZ_INITIAL_TABLE) {
+#if defined(AZ_GLOBALS_MULTI_THREAD)
+		/* Abandon: readers may still hold the old snapshot */
+		AZTypeTableGarbage *g = (AZTypeTableGarbage *) malloc (sizeof (AZTypeTableGarbage));
+		g->table = tbl;
+		g->next = az_type_garbage;
+		az_type_garbage = g;
+#else
+		free (tbl);
+#endif
+	}
+}
+
+static inline void
+ensure_type (void)
+{
+	AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_relaxed);
+	if (az_num_types >= tbl->n_allocated) table_grow ();
+}
+#endif
+
+static inline AZTypeTable *
+table_live (void)
+{
+	return atomic_load_explicit (&az_type_table, memory_order_acquire);
+}
+
+static inline uintptr_t
+slot_load (unsigned int idx)
+{
+	return atomic_load_explicit (&table_live()->slots[idx].klass, memory_order_acquire);
+}
+
+static inline void
+slot_store (unsigned int idx, uintptr_t p)
+{
+	atomic_store_explicit (&table_live()->slots[idx].klass, p, memory_order_release);
+}
 
 /* Number of in-flight class construction frames (the registry lock is held) */
 static unsigned int az_construction_depth = 0;
@@ -147,16 +208,12 @@ az_globals_init (void)
 	/* Fixed-length array is zero-initialized statically */
 	mtx_init(&mutex, mtx_plain | mtx_recursive);
 #elif defined(AZ_GLOBALS_SINGLE_THREAD)
-	az_num_types_allocated = AZ_NUM_BASE_TYPES + 32;
-	az_types = (uintptr_t *) malloc (az_num_types_allocated * sizeof(uintptr_t));
-	/* All slots have to be NULL: NULL denotes "not registered" */
-	memset(az_types, 0, az_num_types_allocated * sizeof(uintptr_t));
+	/* Installs the first table (slots have to be empty: NULL klass = not registered) */
+	ensure_type();
 #elif defined(AZ_GLOBALS_MULTI_THREAD)
 	mtx_init(&mutex, mtx_plain | mtx_recursive);
-	az_num_types_allocated = AZ_NUM_BASE_TYPES + 32;
-	az_types = (uintptr_t *) malloc (az_num_types_allocated * sizeof(uintptr_t));
-	/* All slots have to be NULL: NULL denotes "not registered" */
-	memset(az_types, 0, az_num_types_allocated * sizeof(uintptr_t));
+	/* Installs the first table */
+	ensure_type();
 #endif
 
 	az_num_types = AZ_NUM_BASE_TYPES;
@@ -165,7 +222,7 @@ az_globals_init (void)
 void
 az_class_publish (AZClass *klass)
 {
-	unsigned int idx = AZ_TYPE_INDEX(klass->impl.type);
+	unsigned int idx = AZ_TYPE_SLOT(klass->impl.type);
 #ifdef AZ_SAFETY_CHECKS
 	/* The typecode CONSTRUCT bit is the coarse gate for the by-type entry points
 	 * (az_instance_init_by_type/az_instance_finalize_by_type): any class-level
@@ -173,28 +230,35 @@ az_class_publish (AZClass *klass)
 	 * the typecode bit is inherited and thus a conservative superset) */
 	arikkei_return_if_fail (!(klass->impl.flags & (AZ_INIT_WORK_MASK | AZ_FINALIZE_WORK_MASK | AZ_FLAG_ZERO_MEMORY)) || AZ_TYPE_HAS_CONSTRUCT(klass->impl.type));
 #endif
-#if defined(AZ_GLOBALS_STATIC)
+#if defined(AZ_GLOBALS_MULTI_THREAD)
+	mtx_lock(&mutex);
+#endif
 #ifdef AZ_SAFETY_CHECKS
 	uintptr_t old = slot_load (idx);
 	/* The slot may be empty, hold this class, or hold the descriptor of the class under construction */
 	arikkei_return_if_fail (!old || (old == (uintptr_t) klass) || (old & 1));
 #endif
+	/* Write-before-publish: static classes (az_class_new_with_value) never pass
+	 * through az_type_reserve, so the parent typecode is (re)written here too */
+	AZTypeTable *tbl = table_live();
+	tbl->slots[idx].parent_type = klass->parent ? klass->parent->impl.type : 0;
+	tbl->slots[idx].head_type = 0;
 	/* Release store pairs with the acquire load in the AZ_CLASS_FROM_TYPE fast path */
 	slot_store (idx, (uintptr_t) klass);
-#elif defined(AZ_GLOBALS_SINGLE_THREAD)
-#ifdef AZ_SAFETY_CHECKS
-	uintptr_t old = slot_load (idx);
-	arikkei_return_if_fail (!old || (old == (uintptr_t) klass) || (old & 1));
-#endif
-	slot_store (idx, (uintptr_t) klass);
-#elif defined(AZ_GLOBALS_MULTI_THREAD)
-	mtx_lock(&mutex);
-	uintptr_t old = az_types[idx];
-	unsigned int ok = !old || (old == (uintptr_t) klass) || (old & 1);
-	if (ok) az_types[idx] = (uintptr_t) klass;
+#if defined(AZ_GLOBALS_MULTI_THREAD)
 	mtx_unlock(&mutex);
-	arikkei_return_if_fail (ok);
 #endif
+}
+
+/* The registry lock is held by the caller */
+static uint32_t
+canonical_typecode (unsigned int type)
+{
+	if (!type) return 0;
+	uintptr_t p = slot_load (AZ_TYPE_SLOT(type));
+	if (!p) return type;
+	if (p & 1) return ((AZTypeDescriptor *) (p & ~(uintptr_t) 1))->type;
+	return ((AZClass *) p)->impl.type;
 }
 
 /* The registry lock is held by the caller */
@@ -206,6 +270,11 @@ az_type_reserve (unsigned int *type, const unsigned char *name, unsigned int par
 	void (*instance_finalize) (const AZImplementation *, void *),
 	unsigned int implementation_size, void (*implementation_init) (AZImplementation *))
 {
+#ifdef AZ_SAFETY_CHECKS
+	/* Registration is plain-typecode only: signatures are interned, never registered */
+	arikkei_return_val_if_fail (!(parent_type & AZ_FLAG_SIGNATURE), NULL);
+	arikkei_return_val_if_fail (!(flags & AZ_FLAG_SIGNATURE), NULL);
+#endif
 	if ((flags & AZ_FLAG_ZERO_MEMORY) || (flags & AZ_FLAG_HAS_DEFAULT) || n_interfaces_self || instance_init || instance_finalize) {
 		flags |= AZ_FLAG_CONSTRUCT;
 	}
@@ -230,6 +299,11 @@ az_type_reserve (unsigned int *type, const unsigned char *name, unsigned int par
 	desc->instance_finalize = instance_finalize;
 	desc->implementation_size = implementation_size;
 	desc->implementation_init = implementation_init;
+	/* The entry is write-before-publish: parent_type is set before the descriptor
+	 * word is released, so a lock-free reader that sees the slot sees the parent */
+	AZTypeTable *tbl = table_live();
+	tbl->slots[idx].parent_type = canonical_typecode (parent_type);
+	tbl->slots[idx].head_type = 0;
 	/* The descriptor has to be in the slot before the typecode is published: a thread
 	 * that sees the typecode is guaranteed to see the descriptor */
 	slot_store (idx, (uintptr_t) desc | 1);
@@ -330,13 +404,15 @@ az_type_register_internal (unsigned int *type, const unsigned char *name, unsign
 AZClass *
 az_type_get_class (unsigned int type)
 {
+	if (type & AZ_FLAG_SIGNATURE) return az_type_get_head_class (type);
 #if defined(AZ_GLOBALS_SINGLE_THREAD)
 	if (!az_num_types) az_init ();
 #endif
 	AZClass *klass = NULL;
 	REGISTRY_LOCK();
+	AZTypeTable *tbl = table_live();
 	uintptr_t p = 0;
-	if (AZ_TYPE_INDEX(type) < az_num_types) p = slot_load (AZ_TYPE_INDEX(type));
+	if (AZ_TYPE_SLOT(type) < tbl->n_allocated) p = slot_load (AZ_TYPE_SLOT(type));
 	if (p & 1) {
 		/* Reserved but not yet constructed: construct on demand */
 		klass = az_type_construct ((AZTypeDescriptor *) (p & ~(uintptr_t) 1));
@@ -345,7 +421,7 @@ az_type_get_class (unsigned int type)
 	}
 	REGISTRY_UNLOCK();
 #ifdef AZ_SAFETY_CHECKS
-	arikkei_return_val_if_fail (AZ_TYPE_INDEX(type) < az_num_types, NULL);
+	arikkei_return_val_if_fail (AZ_TYPE_SLOT(type) < tbl->n_allocated, NULL);
 #endif
 	return klass;
 }
@@ -359,9 +435,12 @@ az_type_is_valid_deferred (uint32_t type)
 #endif
 {
 	unsigned int valid = 0;
+	if (type & AZ_FLAG_SIGNATURE) return az_signature_from_type (type) != NULL;
+	unsigned int idx = AZ_TYPE_SLOT(type);
 	REGISTRY_LOCK();
 	uintptr_t p = 0;
-	if (AZ_TYPE_INDEX(type) && (AZ_TYPE_INDEX(type) < az_num_types)) p = slot_load (AZ_TYPE_INDEX(type));
+	AZTypeTable *tbl = table_live();
+	if (idx && (idx < tbl->n_allocated)) p = slot_load (idx);
 	if (p & 1) {
 		valid = (((AZTypeDescriptor *) (p & ~(uintptr_t) 1))->type == type);
 	} else if (p) {

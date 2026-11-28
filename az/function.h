@@ -60,6 +60,15 @@ struct _AZFunctionImplementation {
 const AZFunctionSignature *az_function_get_signature (const AZFunctionImplementation *impl, void *inst);
 
 /**
+ * @brief The generics index shared by the function family classes
+ *
+ * Registers the AZClassGenerics that bridges the function signature virtual
+ * into the generic instance query (az_instance_get_signature). Function class
+ * constructors assign it to AZClass::generic_idx.
+ */
+unsigned int az_function_generics_idx (void);
+
+/**
  * @brief Check whether function with given signature is assignable to another
  * 
  * Requires strict compatibility for both arguments and return value - only subclasses accepted, no implicit conversions.

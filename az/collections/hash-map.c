@@ -45,7 +45,7 @@ key_ptr(const AZHashMapImplementation *impl, AZHashMapEntry *entry)
 static void *
 key_inst(const AZHashMapImplementation *impl, AZHashMapEntry *entry)
 {
-	return az_value_get_inst(impl->key_impl, key_ptr(impl, entry));
+	return az_value_get_inst_raw(impl->key_impl, key_ptr(impl, entry));
 }
 
 static AZValue *
@@ -57,7 +57,7 @@ val_ptr(const AZHashMapImplementation *impl, AZHashMapEntry *entry)
 static void *
 val_inst(const AZHashMapImplementation *impl, AZHashMapEntry *entry)
 {
-	return az_value_get_inst(impl->val_impl, val_ptr(impl, entry));
+	return az_value_get_inst_raw(impl->val_impl, val_ptr(impl, entry));
 }
 
 static inline void
@@ -74,11 +74,11 @@ set_entry(const AZHashMapImplementation *impl, AZHashMapEntry *entry, unsigned i
 	if (key) {
 		AZValue *dst_key = key_ptr(impl, entry);
 		if (replace) az_value_clear(impl->key_impl, dst_key);
-        az_value_set_from_inst(impl->key_impl, dst_key, key);
+        az_value_set_raw(impl->key_impl, dst_key, key);
 	}
 	AZValue *dst_val = val_ptr(impl, entry);
 	if (replace) az_value_clear(impl->val_impl, dst_val);
-    az_value_set_from_inst(impl->val_impl, dst_val, val);
+    az_value_set_raw(impl->val_impl, dst_val, val);
 }
 
 static AZHashMapEntry *allocate_entries(const AZHashMapImplementation *impl, unsigned int size, unsigned int root_size);
@@ -237,7 +237,11 @@ hmap_get_element (const AZCollectionImplementation *coll_impl, AZCollection *col
 	AZHashMap *hmap = (AZHashMap *) coll_inst;
 	uint32_t pos = (uint32_t) iter->uint64_v;
 	AZHashMapEntry *entry = entry_ptr(impl, hmap->entries, pos);
-	return az_value_copy_autobox(impl->val_impl, val, val_ptr(impl, entry), size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (impl->val_impl, &result, val, size, val_ptr(impl, entry)) != AZ_OK) return NULL;
+		return result;
+	}
 }
 
 static unsigned int
@@ -254,7 +258,11 @@ hmap_get_key (const AZMapImplementation *map_impl, AZMap *map_inst, const AZValu
 	AZHashMap *hmap = (AZHashMap *) map_inst;
 	uint32_t pos = (uint32_t) iter->uint64_v;
 	AZHashMapEntry *entry = entry_ptr(impl, hmap->entries, pos);
-	return az_value_copy_autobox(impl->key_impl, val, key_ptr(impl, entry), size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (impl->key_impl, &result, val, size, key_ptr(impl, entry)) != AZ_OK) return NULL;
+		return result;
+	};
 }
 
 static unsigned int
@@ -272,7 +280,9 @@ hmap_map_lookup (const AZMapImplementation *map_impl, AZMap *map_inst, const AZI
 	AZHashMap *hmap = (AZHashMap *) map_inst;
 	const void *result = az_hash_map_lookup(impl, hmap, key_inst);
 	if (!result) return NULL;
-	return az_value_set_from_inst_autobox(impl->val_impl, val, size, (void *) result);
+	const AZImplementation *val_impl;
+	if (az_value_set(impl->val_impl, &val_impl, val, size, (void *) result) != AZ_OK) return NULL;
+	return val_impl;
 }
 
 void
@@ -386,11 +396,11 @@ az_hash_map_exists_val(const AZHashMapImplementation *impl, AZHashMap *hmap, con
 	for (unsigned int hval = 0; hval < hmap->root_size; hval++) {
 		AZHashMapEntry *root_entry = entry_ptr(impl, hmap->entries, hval);
 		if (root_entry->next == EMPTY) continue;
-		if (az_value_equals_instance_autobox(impl->val_impl, val_ptr(impl, root_entry), impl->val_impl, val)) return 1;
+		if (az_value_is_identical_to_inst(impl->val_impl, val_ptr(impl, root_entry), impl->val_impl, val)) return 1;
 		unsigned int pos = root_entry->next;
 		while (pos != END) {
 			AZHashMapEntry *entry = entry_ptr(impl, hmap->entries, pos);
-			if (az_value_equals_instance_autobox(impl->val_impl, val_ptr(impl, entry), impl->val_impl, val)) return 1;
+			if (az_value_is_identical_to_inst(impl->val_impl, val_ptr(impl, entry), impl->val_impl, val)) return 1;
 			pos = entry->next;
 		}
 	}

@@ -40,6 +40,7 @@ az_function_native_get_type (void)
 static void
 function_native_class_init (AZFunctionNativeClass *klass)
 {
+	klass->klass.generic_idx = (uint16_t) az_function_generics_idx ();
 	az_class_declare_interface (&klass->klass, 0, AZ_TYPE_FUNCTION, ARIKKEI_OFFSET (AZFunctionNativeClass, function_impl), 0);
 	klass->function_impl.signature = fnat_signature;
 	klass->function_impl.invoke = function_native_invoke;

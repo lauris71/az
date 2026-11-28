@@ -85,7 +85,7 @@ array_object_contains(const AZCollectionImplementation *coll_impl, AZCollection 
 	AZArrayObject *aobj = (AZArrayObject *) coll_inst;
 	for (unsigned int i = 0; i < aobj->array.size; i++) {
 		const AZValue *val = (const AZValue *) ((char *) aobj->array.values + i * AZ_CLASS_ELEMENT_SIZE(AZ_CLASS_FROM_IMPL(array_impl->elem_impl)));
-		if (az_value_equals_instance_autobox(array_impl->elem_impl, val, impl, inst)) return 1;
+		if (az_value_is_identical_to_inst(array_impl->elem_impl, val, impl, inst)) return 1;
 	}
 	return 0;
 }
@@ -95,7 +95,11 @@ array_object_get_element (const AZListImplementation *list_impl, void *list_inst
 {
 	AZArrayImplementation *array_impl = (AZArrayImplementation *) list_impl;
 	AZArrayObject *aobj = (AZArrayObject *) list_inst;
-	return az_value_copy_autobox(array_impl->elem_impl, val, (const AZValue *) ((char *) aobj->array.values + idx * AZ_CLASS_ELEMENT_SIZE(AZ_CLASS_FROM_IMPL(array_impl->elem_impl))), size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (array_impl->elem_impl, &result, val, size, (const AZValue *) ((char *) aobj->array.values + idx * AZ_CLASS_ELEMENT_SIZE(AZ_CLASS_FROM_IMPL(array_impl->elem_impl)))) != AZ_OK) return NULL;
+		return result;
+	};
 }
 
 AZArrayObject *

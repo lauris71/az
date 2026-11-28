@@ -44,7 +44,7 @@ elem_ptr(const AZHashSetImplementation *impl, AZHashSetEntry *entry)
 static void *
 elem_inst(const AZHashSetImplementation *impl, AZHashSetEntry *entry)
 {
-	return az_value_get_inst(impl->elem_impl, elem_ptr(impl, entry));
+	return az_value_get_inst_raw(impl->elem_impl, elem_ptr(impl, entry));
 }
 
 static inline void
@@ -58,7 +58,7 @@ set_entry(const AZHashSetImplementation *impl, AZHashSetEntry *entry, unsigned i
 {
 	entry->next = next;
 	AZValue *dst = elem_ptr(impl, entry);
-    az_value_set_from_inst(impl->elem_impl, dst, elem);
+    az_value_set_raw(impl->elem_impl, dst, elem);
 }
 
 static AZHashSetEntry *allocate_entries(const AZHashSetImplementation *impl, unsigned int size, unsigned int root_size);
@@ -206,7 +206,11 @@ hset_get_element (const AZCollectionImplementation *coll_impl, AZCollection *col
 	AZHashSet *hset = (AZHashSet *) coll_inst;
 	uint32_t pos = (uint32_t) iter->uint64_v;
 	AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-	return az_value_copy_autobox(impl->elem_impl, val, elem_ptr(impl, entry), size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (impl->elem_impl, &result, val, size, elem_ptr(impl, entry)) != AZ_OK) return NULL;
+		return result;
+	};
 }
 
 void

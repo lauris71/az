@@ -22,14 +22,13 @@
 	static inline unsigned int
 	az_type_is_valid(uint32_t type)
 	{
-		if (AZ_TYPE_INDEX(type) == 0) return 0;
-		if (AZ_TYPE_INDEX(type) >= az_num_types) return 0;
+		if (type & AZ_FLAG_SIGNATURE) return az_signature_from_type (type) != NULL;
+		unsigned int idx = AZ_TYPE_SLOT(type);
+		if (idx == 0) return 0;
+		AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_acquire);
+		if (idx >= tbl->n_allocated) return 0;
 		/* The slot holds either the class, or a tagged construction descriptor */
-#if defined(AZ_GLOBALS_STATIC)
-		uintptr_t p = atomic_load_explicit (&az_types[AZ_TYPE_INDEX(type)], memory_order_acquire);
-#else
-		uintptr_t p = az_types[AZ_TYPE_INDEX(type)];
-#endif
+		uintptr_t p = atomic_load_explicit (&tbl->slots[idx].klass, memory_order_acquire);
 		if (!p) return 0;
 		if (p & 1) return az_type_is_valid_deferred (type);
 		return type == ((AZClass *) p)->impl.type;

@@ -83,8 +83,10 @@ Accepts both boxes; forwards to content (Law A):
   for the duration of the call (Law B: the caller's value holds the box)
 
 This applies to content-facing operations: to_string, equals, convert,
-is/implements questions, function and property resolution, invoke-by-value,
-`az_value_get_inst` family. Shuffling operations in this family obey Law D.
+is/implements questions, function and property resolution, invoke-by-value.
+Shuffling operations in this family obey Law D. Handle formation
+(`az_value_get_inst`) is *not* content-facing: it unboxes boxed values but
+keeps boxed interfaces boxed (see the table and Law D).
 
 ### R2. impl/inst API — `f(const AZImplementation *impl, void *inst)`
 
@@ -112,7 +114,9 @@ with its distinct, documented meaning.
 
 Pair inventory to flip (current raw → `_raw`, current `_autobox` → plain):
 `az_value_init(_by_type)`, `az_value_transfer`, `az_value_copy`,
-`az_value_set_from_inst(_by_type)`, `az_value_get_inst`, `az_value_equals`,
+`az_value_set(_by_type)` (was `set_from_inst` — the instance is the only source
+a value can be set from; values use copy/transfer), `az_value_get_inst`,
+`az_value_equals`,
 `az_value_equals_instance`, `az_value_convert(_in_place)`,
 `az_value_to_string(_new)`, and the `az_packed_value_*`/`az_packed_value_64_*`
 setters (`init`, `set_from_val`, `set_from_type`, `get_inst`, `set`).
@@ -208,7 +212,7 @@ itself.
 | to_string | content string | presented view string |
 | serialize | content | presented view |
 | convert (autobox) | unbox at input, never a target | "its type is the contained interface type" |
-| get_inst | content instance (borrowed) | presented view (borrowed) |
+| get_inst (handle formation) | content instance (borrowed) | the box itself |
 | shuffling (copy/transfer/set/clear) | unbox if fits, else box (Law C) | plain reference movement, opaque (Law D) |
 | store into unbounded pool (R4) | always unbox | keep box |
 | init/finalize/ref/unref | the box | the box |
@@ -249,15 +253,20 @@ itself.
    `az_instance_to_string(boxed->impl, boxed->inst)` (the presented view), like
    the boxed value does; the `"Boxed <iface> in <container>"` label is gone.
 2. **`az_value_equals_autobox` / `az_value_equals_instance_autobox` break Law A
-   for interfaces** (az/value.c): they unbox values but compare boxed interfaces
-   by box identity, so two boxes presenting the same view compare unequal.
-   Fix: also unbox/forward boxed interfaces to `(boxed->impl, boxed->inst)` and
-   compare views (and mixed box-vs-naked comparisons).
-3. **`az_value_get_inst_autobox` does not forward boxed interfaces**
-   (az/value.c): returns the box (block passthrough). Fix: return the presented
-   view, borrowed while the caller's value holds the box (document the
-   lifetime). Callers that need the lifecycle anchor pass the box itself (R2).
-   (This is content extraction, not shuffling — Law D does not apply here.)
+   for interfaces** — done, folded into the identity rework: the family is now
+   `az_value_is_identical` / `az_value_is_identical_to_inst` (identity, not
+   equality — a future AZClass::equals does real equality), both take lhs and
+   rhs impls (mismatch → not identical), and both sides resolve boxed handles
+   to their content/presented view before comparing.
+3. **`az_value_get_inst` is handle formation, not content extraction** —
+   revised decision: it unboxes boxed values **always** (the content is an
+   ordinary value instance) but a boxed interface **stays boxed**. The result is
+   typically retained (passed to APIs, stored in containers), and the box is the
+   only lifecycle-safe handle to an interface instance (Law B/D) — handing out
+   the naked view there would strip the anchor exactly where it matters. The
+   naked view is produced only in controlled cases: `az_boxed_interface_unbox`,
+   and R2 forwarding inside API entry points (borrowed for the call). So the
+   transparent and `_raw` variants differ only in boxed-value handling.
 4. **ValueStore write paths do not unwrap boxed values** — `az_value_store_set`
    and `az_value_store_transfer_in` (az/value-store.c:35,57) store the box if
    given one; same for `az_value_array_set_element` (az/classes/value-array.c:265).

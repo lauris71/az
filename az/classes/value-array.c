@@ -167,7 +167,11 @@ value_array_get_element (const AZListImplementation *list_impl, void *list_inst,
 {
 	AZValueArray *varray = (AZValueArray *) list_inst;
 	if (varray->values[idx].impl) {
-		return az_value_copy_autobox(varray->values[idx].impl, val, az_value_store_value_at(varray->values, idx, varray->data), size);
+		{
+		const AZImplementation *result;
+		if (az_value_copy (varray->values[idx].impl, &result, val, size, az_value_store_value_at(varray->values, idx, varray->data)) != AZ_OK) return NULL;
+		return result;
+	}
 	}
 	return varray->values[idx].impl;
 }
@@ -208,7 +212,11 @@ const AZImplementation *
 az_value_array_get_element(AZValueArray *varray, unsigned int idx, AZValue *val, unsigned int size)
 {
 	if (varray->values[idx].impl) {
-		return az_value_copy_autobox(varray->values[idx].impl, val, az_value_store_value_at(varray->values, idx, varray->data), size);
+		{
+		const AZImplementation *result;
+		if (az_value_copy (varray->values[idx].impl, &result, val, size, az_value_store_value_at(varray->values, idx, varray->data)) != AZ_OK) return NULL;
+		return result;
+	};
 	}
 	return varray->values[idx].impl;
 }
@@ -276,9 +284,9 @@ az_value_array_set_element(AZValueArray *varray, unsigned int idx, const AZImple
 	}
 	if (impl) {
 		if (!new_big) {
-			az_value_set_from_inst(impl, (AZValue *) varray->values[idx].val, inst);
+			az_value_set_raw(impl, (AZValue *) varray->values[idx].val, inst);
 		} else {
-			az_value_set_from_inst(impl, varray->data + varray->values[idx].val_idx, inst);
+			az_value_set_raw(impl, varray->data + varray->values[idx].val_idx, inst);
 		}
 	}
 }
@@ -286,9 +294,9 @@ az_value_array_set_element(AZValueArray *varray, unsigned int idx, const AZImple
 void
 az_value_array_set_element_from_val (AZValueArray* varray, unsigned int idx, const AZImplementation* impl, const AZValue* val)
 {
-	void *inst;
-	impl = az_value_get_inst_autobox(impl, val, &inst);
-	az_value_array_set_element(varray, idx, impl, inst);
+	const AZImplementation *content_impl;
+	void *inst = az_value_get_inst(impl, val, &content_impl);
+	az_value_array_set_element(varray, idx, content_impl, inst);
 }
 
 void
@@ -310,9 +318,9 @@ az_value_array_transfer_element (AZValueArray* varray, unsigned int idx, const A
 	}
 	if (impl) {
 		if (!new_big) {
-			az_value_transfer(impl, (AZValue *) varray->values[idx].val, val);
+			az_value_transfer_raw(impl, (AZValue *) varray->values[idx].val, val);
 		} else {
-			az_value_transfer(impl, varray->data + varray->values[idx].val_idx, val);
+			az_value_transfer_raw(impl, varray->data + varray->values[idx].val_idx, val);
 		}
 	}
 }

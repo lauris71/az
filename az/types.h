@@ -24,9 +24,15 @@ extern "C" {
 /** @defgroup types AZ types
  *  The basic type access
  * 
- * An AZ type ia a 32-bit unsigned integer, composed of two parts:
- * - 24-bit type index (bits 23-0), used to access type info array
- * - 8-bit flags (bits 31-24), used to store type flags
+ * An AZ type is a 32-bit unsigned integer, composed of two parts:
+ * - 25-bit type index (bit 31 + bits 23-0), used to access type info array
+ *   The index includes the signature flag (AZ_FLAG_SIGNATURE): plain class
+ *   indexes are below 2^24, signature indexes are above 2^31, so the two
+ *   regions never collide and index/typecode round-trip for signatures too.
+ *   Only direct table accessors narrow to the slot bits (AZ_TYPE_SLOT).
+ * - 8-bit flag byte (bits 31-24), used to store type flags
+ *   The signature flag is both a flag and part of the index (see above), so
+ *   AZ_TYPE_INDEX and AZ_TYPE_FLAGS overlap on bit 31 by design
  * 
  * Types are used throughout the api as a more compact type identifier than class pointer.
  * 
@@ -39,75 +45,166 @@ extern "C" {
   * @brief The mask of index bits of a typecode
   * 
   */
-#define AZ_TYPE_MASK 0x00ffffff
+#define AZ_TYPE_MASK 0x80ffffff
+/**
+ * @brief The mask of class table slot bits of a typecode
+ *
+ * Use only when indexing the class/type table (or another slot-indexed array)
+ * directly. The semantic index (AZ_TYPE_INDEX) includes the signature flag.
+ */
+#define AZ_TYPE_SLOT_MASK 0x00ffffff
 /**
  * @brief Get a type index from a typecode
- * 
+ *
+ * Includes the signature flag, so signature indexes are >= 2^31.
  */
 #define AZ_TYPE_INDEX(t) ((t) & AZ_TYPE_MASK)
 /**
- * @brief Get a type flags from a typecode
- * 
+ * @brief Get the class table slot of a typecode (low 24 bits only)
  */
-#define AZ_TYPE_FLAGS(t) ((t) & ~AZ_TYPE_MASK)
+#define AZ_TYPE_SLOT(t) ((t) & AZ_TYPE_SLOT_MASK)
+/**
+ * @brief Get a type flags from a typecode
+ *
+ * The full flag byte (bits 31-24), including the signature flag.
+ */
+#define AZ_TYPE_FLAGS(t) ((t) & 0xff000000)
 
 /*
  * Basic type queries
  *
- * The library internals require that AZ_CLASS_FROM_TYPE works from type index as well as with type
- * So there should be any flag validity checking in accessors
+ * The library internals require that AZ_CLASS_FROM_TYPE works from a bare type index as well as
+ * with a full typecode, so there is no flag validity checking in accessors.
+ *
+ * AZ_CLASS_FROM_TYPE is signature-aware: a signature typecode resolves to the class of its head
+ * (the layout answer - signature typecodes carry the head's instance-nature flags, and runtime
+ * values keep the head implementation). Typing queries (is_a, is_assignable_to) must branch on
+ * AZ_TYPE_IS_SIGNATURE before any class lookup - they need structural recursion, not the head
+ * class. Registration paths require plain typecodes and assert that themselves.
  */
 
+/**
+ * @brief Get the head class of a type
+ *
+ * Accepts plain typecodes, signature typecodes and bare type indexes. For a signature the
+ * answer is the class of the signature head (layout/nature questions only).
+ */
+AZClass *az_type_get_head_class (unsigned int type);
+/**
+ * @brief Get the signature node of a signature typecode
+ *
+ * @return the interned signature node, or NULL for plain typecodes and invalid indexes
+ */
+const AZSignature *az_signature_from_type (unsigned int type);
+
+/*
+ * The type table: one entry per registered typecode slot.
+ *
+ * The klass word is a state carrier (NULL -> tagged construction descriptor ->
+ * published class); parent_type/head_type are write-before-publish and immutable.
+ * The table is one allocation (header + inline slots), so one acquired pointer is
+ * a complete consistent snapshot. In the dynamically grown configurations the
+ * table is never realloc'd in place: growth installs a new table and abandons the
+ * old one, so lock-free readers always hold a consistent (if possibly stale)
+ * snapshot. A stale negative (NULL / descriptor) falls to the locked slow path
+ * (az_type_get_class), which re-reads the authoritative table.
+ */
+typedef struct _AZTypeTableEntry AZTypeTableEntry;
+typedef struct _AZTypeTable AZTypeTable;
+
+struct _AZTypeTableEntry {
+	/* NULL -> tagged (LSB set) AZTypeDescriptor -> published AZClass */
+	_Atomic(uintptr_t) klass;
+	/* Canonical typecode of the parent (0 = no parent) */
+	uint32_t parent_type;
+	/* Signature entries only (erasure head); 0 for class entries */
+	uint32_t head_type;
+};
+
+struct _AZTypeTable {
+	uint32_t n_allocated;
+	uint32_t _reserved;
+	AZTypeTableEntry slots[];
+};
+
+extern _Atomic(AZTypeTable *) az_type_table;
+
+/*
+ * The signature table: one entry per interned signature typecode slot.
+ *
+ * The same single-allocation snapshot scheme as the type table. The sig word is
+ * written once - interned nodes are pool-allocated and permanent, built fully
+ * before the release publication - so reads never see an in-construction state;
+ * parent_type/head_type are write-before-publish and immutable.
+ */
+typedef struct _AZSigTableEntry AZSigTableEntry;
+typedef struct _AZSigTable AZSigTable;
+
+struct _AZSigTableEntry {
+	/* NULL -> interned AZSignature (permanent) */
+	_Atomic(AZSignature *) sig;
+	/* Canonical typecode of the parameterized parent (0 = no parent) */
+	uint32_t parent_type;
+	/* The plain typecode of the signature head (erasure) */
+	uint32_t head_type;
+};
+
+struct _AZSigTable {
+	uint32_t n_allocated;
+	uint32_t _reserved;
+	AZSigTableEntry slots[];
+};
+
+extern _Atomic(AZSigTable *) az_sig_table;
+
+/**
+ * @brief Get the parent typecode of a type (0 = no parent)
+ *
+ * The chain-walk primitive: plain typecodes answer with the class table entry,
+ * signature typecodes with the signature table entry (the parameterized parent,
+ * computed at interning). Chain steps are canonical typecodes and compare with ==.
+ */
+uint32_t az_type_get_parent_type (unsigned int type);
+
+/* Slow path: locked lookup, constructs the class on demand */
+AZClass *az_type_get_class (unsigned int type);
+
+/*
+ * Lock-free fast path
+ *
+ * A slot holds either a class pointer or a tagged (LSB set) construction
+ * descriptor for a type whose class is reserved but not yet constructed.
+ * Class pointers are published with release semantics only after full
+ * construction (az_class_publish), so an acquire load yielding an untagged
+ * pointer is guaranteed to see the complete class. Anything else falls back
+ * to the locked slow path, which constructs the class on demand.
+ */
+static inline AZClass *
+az_class_from_type (unsigned int type)
+{
+	if (type & AZ_FLAG_SIGNATURE) return az_type_get_head_class (type);
+	AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_acquire);
+	unsigned int idx = AZ_TYPE_SLOT(type);
+	if (idx < tbl->n_allocated) {
+		uintptr_t p = atomic_load_explicit (&tbl->slots[idx].klass, memory_order_acquire);
+		if (p && !(p & 1)) return (AZClass *) p;
+	}
+	return az_type_get_class (type);
+}
+#define AZ_CLASS_FROM_TYPE(t) az_class_from_type(t)
+#define AZ_IMPL_FROM_TYPE(t) ((AZImplementation *) az_class_from_type(t))
+
 #if defined(AZ_GLOBALS_STATIC)
-	/* Fixed-length static array, thread-safe with lock-free fast path */
-	extern _Atomic(uintptr_t) az_types[];
 	extern _Atomic unsigned int az_num_types;
-	/* Slow path: locked lookup, constructs the class on demand */
-	AZClass *az_type_get_class (unsigned int type);
-	/*
-	 * Lock-free fast path
-	 *
-	 * A slot holds either a class pointer or a tagged (LSB set) construction descriptor
-	 * for a type whose class is reserved but not yet constructed. Class pointers are
-	 * published with release semantics only after full construction (az_class_publish),
-	 * so an acquire load yielding an untagged pointer is guaranteed to see the complete
-	 * class. Anything else falls back to the locked slow path, which constructs the
-	 * class on demand.
-	 */
-	static inline AZClass *
-	az_class_from_type (unsigned int type)
-	{
-		uintptr_t p = atomic_load_explicit (&az_types[AZ_TYPE_INDEX(type)], memory_order_acquire);
-		if (p && !(p & 1)) return (AZClass *) p;
-		return az_type_get_class (type);
-	}
-	#define AZ_CLASS_FROM_TYPE(t) az_class_from_type(t)
-	#define AZ_IMPL_FROM_TYPE(t) ((AZImplementation *) az_class_from_type(t))
 #elif defined(AZ_GLOBALS_SINGLE_THREAD)
-	/* Dynamically allocated array*/
-	extern uintptr_t *az_types;
 	extern unsigned int az_num_types;
-	/* Slow path: lookup, constructs the class on demand */
-	AZClass *az_type_get_class (unsigned int type);
-	static inline AZClass *
-	az_class_from_type (unsigned int type)
-	{
-		uintptr_t p = az_types[AZ_TYPE_INDEX(type)];
-		if (p && !(p & 1)) return (AZClass *) p;
-		return az_type_get_class (type);
-	}
-	#define AZ_CLASS_FROM_TYPE(t) az_class_from_type(t)
-	#define AZ_IMPL_FROM_TYPE(t) ((AZImplementation *) az_class_from_type(t))
-#elif defined(AZ_GLOBALS_MULTI_THREAD)
-	AZClass *az_type_get_class (unsigned int type);
-	#define AZ_CLASS_FROM_TYPE(t) az_type_get_class(t)
-	#define AZ_IMPL_FROM_TYPE(t) ((AZImplementation *) az_type_get_class(t))
 #endif
 
 #define AZ_TYPE_FROM_INDEX(i) (AZ_IMPL_FROM_TYPE(i)->type)
 
 /* Flag-based type checks: equivalent to az_type_is_a (t, AZ_TYPE_...) against the flag-defining */
 /* root type (flags are inherited by subtypes), but resolved directly from the typecode */
+#define AZ_TYPE_IS_SIGNATURE(t) (AZ_TYPE_FLAGS(t) & AZ_FLAG_SIGNATURE)
 #define AZ_TYPE_IS_BLOCK(t) (AZ_TYPE_FLAGS(t) & AZ_FLAG_BLOCK)
 #define AZ_TYPE_IS_VALUE(t) !(AZ_TYPE_FLAGS(t) & AZ_FLAG_BLOCK)
 #define AZ_TYPE_IS_INTERFACE(t) (AZ_TYPE_FLAGS(t) & AZ_FLAG_INTERFACE)

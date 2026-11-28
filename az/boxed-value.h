@@ -38,7 +38,7 @@ AZBoxedValue *az_boxed_value_new_from_val(const AZClass *klass, const AZValue *v
 static inline const AZImplementation *
 az_boxed_value_unbox(AZValue *dst, AZBoxedValue *boxed)
 {
-	az_value_copy(&boxed->klass->impl, dst, &boxed->val);
+	az_value_copy_raw(&boxed->klass->impl, dst, &boxed->val);
 	return &boxed->klass->impl;
 }
 

@@ -93,7 +93,9 @@ array_to_string (const AZImplementation *impl, void *inst, uint8_t *d, uint64_t 
 			if (d && (pos < dlen)) d[pos] = ',';
 			pos++;
 		}
-		pos += az_instance_to_string (array_impl->elem_impl, az_value_get_inst (array_impl->elem_impl, az_array_value_at (array_impl, array, i)), (d) ? d + pos : NULL, (dlen > pos) ? dlen - pos : 0);
+		const AZImplementation *content_impl;
+		void *content_inst = az_value_get_inst (array_impl->elem_impl, az_array_value_at (array_impl, array, i), &content_impl);
+		pos += az_instance_to_string (content_impl, content_inst, (d) ? d + pos : NULL, (dlen > pos) ? dlen - pos : 0);
 	}
 	if (d && (pos < dlen)) d[pos] = ']';
 	pos++;
@@ -122,7 +124,7 @@ array_contains (const AZCollectionImplementation *coll_impl, AZCollection *coll_
 	AZArray *array = (AZArray *) coll_inst;
 	for (uint64_t i = 0; i < array->size; i++) {
 		const AZValue *val = az_array_value_at(array_impl, array, i);
-		if (az_value_equals_instance_autobox(array_impl->elem_impl, val, impl, inst)) return 1;
+		if (az_value_is_identical_to_inst(array_impl->elem_impl, val, impl, inst)) return 1;
 	}
 	return 0;
 }
@@ -132,7 +134,11 @@ array_get_element (const AZListImplementation *list_impl, void *list_inst, unsig
 {
 	AZArrayImplementation *array_impl = (AZArrayImplementation *) list_impl;
 	AZArray *array = (AZArray *) list_inst;
-	return az_value_copy_autobox(array_impl->elem_impl, val, az_array_value_at(array_impl, array, idx), size);
+	{
+		const AZImplementation *result;
+		if (az_value_copy (array_impl->elem_impl, &result, val, size, az_array_value_at(array_impl, array, idx)) != AZ_OK) return NULL;
+		return result;
+	};
 }
 
 int64_t

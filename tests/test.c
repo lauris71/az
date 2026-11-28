@@ -200,7 +200,7 @@ test_compile()
         const AZClass *klass = AZ_CLASS_FROM_TYPE(i);
         TEST_ASSERT(klass);
         fprintf(stderr, "%20s", klass->name);
-        TEST_ASSERT(AZ_TYPE_INDEX(klass->impl.type) == i);
+        TEST_ASSERT(AZ_TYPE_SLOT(klass->impl.type) == i);
         const AZClass *parent = (defs[i].parent) ? AZ_CLASS_FROM_TYPE(defs[i].parent) : NULL;
         TEST_ASSERT(klass->parent == parent);
         TEST_ASSERT(AZ_TYPE_IS_BASE(i) == defs[i].base);
@@ -820,21 +820,22 @@ test_boxed_value()
     /* Small value (fits everywhere) is never boxed */
     AZValue val0, val1;
     val0.cdouble_v = (AZComplexDouble) {1.0, -1.0};
-    const AZImplementation *impl = az_value_copy_autobox(&AZComplexDoubleKlass.impl, &val1, &val0, 16);
+    const AZImplementation *impl;
+	az_value_copy (&AZComplexDoubleKlass.impl, &impl, &val1, 16, &val0);
     TEST_ASSERT(impl == &AZComplexDoubleKlass.impl);
     TEST_ASSERT(val1.cdouble_v.r == 1.0 && val1.cdouble_v.i == -1.0);
     /* Big value is boxed into a small destination and unboxed back */
     AZValue64 big_src;
-    az_value_init(&big_klass->impl, &big_src.value);
+    az_value_init_raw(&big_klass->impl, &big_src.value);
     ((BigVal *) &big_src)->v[0] = 3.0;
     ((BigVal *) &big_src)->v[3] = -7.0;
     AZValue big_dst;
-    impl = az_value_copy_autobox(&big_klass->impl, &big_dst, &big_src.value, 16);
+    az_value_copy (&big_klass->impl, &impl, &big_dst, 16, &big_src.value);
     TEST_ASSERT(impl == AZ_BOXED_VALUE_IMPL);
     TEST_ASSERT(big_dst.block != NULL);
     /* Copy back out of the box into a full-size value */
     AZValue64 big_back;
-    impl = az_value_copy_autobox(AZ_BOXED_VALUE_IMPL, &big_back.value, &big_dst, 64);
+    az_value_copy (AZ_BOXED_VALUE_IMPL, &impl, &big_back.value, 64, &big_dst);
     TEST_ASSERT(impl == &big_klass->impl);
     TEST_ASSERT(((BigVal *) &big_back)->v[0] == 3.0 && ((BigVal *) &big_back)->v[3] == -7.0);
     az_boxed_value_unref((AZBoxedValue *) big_dst.block);
@@ -1710,7 +1711,7 @@ test_boxed_interface_conversion()
     AZValue src;
     src.reference = &box->reference;
     TEST_ASSERT_EQUAL_INT (AZ_CONVERSION_EXACT,
-        az_value_convert_autobox (&dst_impl, &dst_val, sizeof (dst_val), AZ_BOXED_INTERFACE_IMPL, &src, coll_type, AZ_CONVERT_AUTO));
+        az_value_convert (&dst_impl, &dst_val, sizeof (dst_val), AZ_BOXED_INTERFACE_IMPL, &src, coll_type, AZ_CONVERT_AUTO));
     AZBoxedInterface *out = (AZBoxedInterface *) dst_val.reference;
     /* Keys is a subtype of Coll: the original box is kept */
     TEST_ASSERT (out == box);
@@ -1729,6 +1730,13 @@ test_boxed_interface_conversion()
     az_value_clear (if_impl, &if_val);
 }
 
+static unsigned int
+pv_can_convert (const AZPackedValue *from, unsigned int to_type, AZConversionType conversion_type)
+{
+    unsigned int from_type = (from->impl) ? AZ_PACKED_VALUE_TYPE (from) : AZ_TYPE_NONE;
+    return az_type_get_conversion_to (from_type, to_type) <= conversion_type;
+}
+
 static void
 test_packed_value_conversion()
 {
@@ -1739,16 +1747,16 @@ test_packed_value_conversion()
     az_packed_value_set (&from, AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), &i32);
 
     /* can_convert is az_type_get_conversion_to gated by the conversion category */
-    TEST_ASSERT_FALSE (az_packed_value_can_convert (&from, AZ_TYPE_FLOAT, AZ_CONVERT_AUTO));
-    TEST_ASSERT_TRUE (az_packed_value_can_convert (&from, AZ_TYPE_FLOAT, AZ_CONVERT_CONDITIONAL));
-    TEST_ASSERT_TRUE (az_packed_value_can_convert (&from, AZ_TYPE_DOUBLE, AZ_CONVERT_AUTO));
-    TEST_ASSERT_TRUE (az_packed_value_can_convert (&from, AZ_TYPE_ANY, AZ_CONVERT_AUTO));
-    TEST_ASSERT_FALSE (az_packed_value_can_convert (&from, AZ_TYPE_NONE, AZ_CONVERT_EXPLICIT));
-    TEST_ASSERT_FALSE (az_packed_value_can_convert (&from, AZ_TYPE_STRING, AZ_CONVERT_EXPLICIT));
+    TEST_ASSERT_FALSE (pv_can_convert (&from, AZ_TYPE_FLOAT, AZ_CONVERT_AUTO));
+    TEST_ASSERT_TRUE (pv_can_convert (&from, AZ_TYPE_FLOAT, AZ_CONVERT_CONDITIONAL));
+    TEST_ASSERT_TRUE (pv_can_convert (&from, AZ_TYPE_DOUBLE, AZ_CONVERT_AUTO));
+    TEST_ASSERT_TRUE (pv_can_convert (&from, AZ_TYPE_ANY, AZ_CONVERT_AUTO));
+    TEST_ASSERT_FALSE (pv_can_convert (&from, AZ_TYPE_NONE, AZ_CONVERT_EXPLICIT));
+    TEST_ASSERT_FALSE (pv_can_convert (&from, AZ_TYPE_STRING, AZ_CONVERT_EXPLICIT));
 
     /* Numeric conversion */
     TEST_ASSERT_EQUAL_INT (AZ_CONVERSION_EXACT,
-        az_packed_value_convert (&dst, &from, AZ_TYPE_DOUBLE, AZ_CONVERT_CONDITIONAL));
+        az_packed_value_convert (&dst, from.impl, &from.v, AZ_TYPE_DOUBLE, AZ_CONVERT_CONDITIONAL));
     TEST_ASSERT_EQUAL_UINT (AZ_TYPE_DOUBLE, AZ_PACKED_VALUE_TYPE (&dst));
     TEST_ASSERT (dst.v.double_v == 42.0);
     az_packed_value_clear (&dst);
@@ -1758,7 +1766,7 @@ test_packed_value_conversion()
     az_packed_value_set_reference (&dst, AZ_TYPE_STRING, &str->reference);
     TEST_ASSERT_EQUAL_UINT (2, str->reference.refcount);
     TEST_ASSERT_EQUAL_INT (AZ_CONVERSION_FAILED,
-        az_packed_value_convert (&dst, &from, AZ_TYPE_STRING, AZ_CONVERT_CONDITIONAL));
+        az_packed_value_convert (&dst, from.impl, &from.v, AZ_TYPE_STRING, AZ_CONVERT_CONDITIONAL));
     TEST_ASSERT_EQUAL_UINT (AZ_TYPE_STRING, AZ_PACKED_VALUE_TYPE (&dst));
     TEST_ASSERT (dst.v.string == str);
     TEST_ASSERT_EQUAL_UINT (2, str->reference.refcount);
@@ -1766,7 +1774,7 @@ test_packed_value_conversion()
     /* Upcast copies the reference (src keeps its own) */
     az_packed_value_set_reference (&from, AZ_TYPE_STRING, &str->reference);
     TEST_ASSERT_EQUAL_INT (AZ_CONVERSION_EXACT,
-        az_packed_value_convert (&dst, &from, AZ_TYPE_ANY, AZ_CONVERT_AUTO));
+        az_packed_value_convert (&dst, from.impl, &from.v, AZ_TYPE_ANY, AZ_CONVERT_AUTO));
     TEST_ASSERT (dst.v.reference == &str->reference);
     TEST_ASSERT_EQUAL_UINT (3, str->reference.refcount);
     az_packed_value_clear (&dst);
@@ -1774,17 +1782,17 @@ test_packed_value_conversion()
     TEST_ASSERT_EQUAL_UINT (1, str->reference.refcount);
 
     /* Untyped null converts to typed null of block types */
-    TEST_ASSERT_TRUE (az_packed_value_can_convert (&dst, AZ_TYPE_STRING, AZ_CONVERT_AUTO));
-    TEST_ASSERT_FALSE (az_packed_value_can_convert (&dst, AZ_TYPE_INT32, AZ_CONVERT_AUTO));
+    TEST_ASSERT_TRUE (pv_can_convert (&dst, AZ_TYPE_STRING, AZ_CONVERT_AUTO));
+    TEST_ASSERT_FALSE (pv_can_convert (&dst, AZ_TYPE_INT32, AZ_CONVERT_AUTO));
     TEST_ASSERT_EQUAL_INT (AZ_CONVERSION_EXACT,
-        az_packed_value_convert (&dst, &dst, AZ_TYPE_STRING, AZ_CONVERT_AUTO));
+        az_packed_value_convert (&dst, dst.impl, &dst.v, AZ_TYPE_STRING, AZ_CONVERT_AUTO));
     TEST_ASSERT_EQUAL_UINT (AZ_TYPE_STRING, AZ_PACKED_VALUE_TYPE (&dst));
     TEST_ASSERT (dst.v.block == NULL);
 
     /* In-place conversion consumes the old content */
     az_packed_value_set (&from, AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), &i32);
     TEST_ASSERT_EQUAL_INT (AZ_CONVERSION_EXACT,
-        az_packed_value_convert (&from, &from, AZ_TYPE_DOUBLE, AZ_CONVERT_CONDITIONAL));
+        az_packed_value_convert (&from, from.impl, &from.v, AZ_TYPE_DOUBLE, AZ_CONVERT_CONDITIONAL));
     TEST_ASSERT_EQUAL_UINT (AZ_TYPE_DOUBLE, AZ_PACKED_VALUE_TYPE (&from));
     TEST_ASSERT (from.v.double_v == 42.0);
     az_packed_value_clear (&from);
@@ -2004,7 +2012,7 @@ test_value_array()
     TEST_ASSERT_EQUAL_UINT (2, va->reference.refcount);
     /* Store into an AZValue: takes a counted reference */
     AZValue stored;
-    az_value_set_from_inst (AZ_IMPL_FROM_TYPE(AZ_TYPE_VALUE_ARRAY), &stored, va);
+    az_value_set_raw (AZ_IMPL_FROM_TYPE(AZ_TYPE_VALUE_ARRAY), &stored, va);
     TEST_ASSERT_EQUAL_UINT (3, va->reference.refcount);
     /* Drop our reference; the value keeps the array alive */
     az_reference_unref ((AZReferenceClass *) AZ_CLASS_FROM_TYPE(AZ_TYPE_VALUE_ARRAY), (AZReference *) va);

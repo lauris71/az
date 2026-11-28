@@ -24,7 +24,7 @@
 _Static_assert (sizeof(AZValue) == 16, "AZValue size is not 16");
 
 void
-az_value_set_from_inst (const AZImplementation *impl, AZValue *dst, void *inst)
+az_value_set_raw (const AZImplementation *impl, AZValue *dst, void *inst)
 {
 	AZClass *klass;
 #ifdef AZ_SAFETY_CHECKS
@@ -66,34 +66,6 @@ az_value_deserialize (const AZImplementation *impl, AZValue *val, const uint8_t 
 	return (klass->deserialize) ? klass->deserialize (impl, val, s, slen) : AZ_NOT_IMPLEMENTED;
 }
 
-unsigned int
-az_value_equals (const AZImplementation *impl, const AZValue *lhs, const AZValue *rhs)
-{
-	AZClass *klass;
-	/* Untyped nulls (and the same block) are equal */
-	if (!impl) return lhs->block == rhs->block;
-	if (AZ_IMPL_IS_BLOCK(impl)) {
-		return lhs->block == rhs->block;
-	} else if (AZ_IMPL_IS_VALUE(impl)) {
-		klass = AZ_CLASS_FROM_IMPL(impl);
-		if (klass->instance_size) return !memcmp (lhs, rhs, klass->instance_size);
-	}
-	return 0;
-}
-
-unsigned int
-az_value_equals_instance (const AZImplementation *impl, const AZValue *lhs, const void *rhs)
-{
-	AZClass *klass;
-	klass = AZ_CLASS_FROM_IMPL(impl);
-	if (AZ_CLASS_IS_BLOCK(klass)) {
-		return lhs->block == rhs;
-	}
-	if (AZ_CLASS_IS_VALUE(klass) && klass->instance_size) {
-		return !memcmp (lhs, rhs, klass->instance_size);
-	}
-	return 0;
-}
 
 void *
 az_value_new_array(const AZImplementation *impl, unsigned int length)
@@ -102,7 +74,7 @@ az_value_new_array(const AZImplementation *impl, unsigned int length)
 	void *data = arikkei_aligned_alloc(length * az_class_element_size(klass), klass->alignment + 1);
 	if (impl) {
 		for (unsigned int i = 0; i < length; i++) {
-			az_value_init(impl, (AZValue *) ((char *) data + i * az_class_element_size(klass)));
+			az_value_init_raw(impl, (AZValue *) ((char *) data + i * az_class_element_size(klass)));
 		}
 	}
 	return data;
@@ -183,7 +155,7 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 	arikkei_return_val_if_fail (!autobox || dst_size >= AZ_VALUE_MAX_SIZE, AZ_CONVERSION_FAILED);
 	if (autobox) {
 		/* Boxed values are treated transparently: unboxed at input; if the content fits
-		 * into dst it is copied directly, otherwise az_value_copy_autobox re-boxes it.
+		 * into dst it is copied directly, otherwise az_value_copy re-boxes it.
 		 * A boxed value can only hold a struct and a struct is converted to its
 		 * supertype automatically, so the plain supertype check below suffices */
 		if (src_type == AZ_TYPE_BOXED_VALUE) {
@@ -194,7 +166,7 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 			if (transfer) value_box = box;
 		}
 		/* Nothing is converted to AZ_TYPE_BOXED_VALUE: a boxed value is a storage detail
-		 * created by az_value_copy_autobox when the content does not fit, never a
+		 * created by az_value_copy when the content does not fit, never a
 		 * conversion target (no struct converts to boxed value) */
 	}
 	/* Same type or supertype (with autobox also the box types themselves: Any, Reference, ...) */
@@ -203,7 +175,7 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 			if (value_box) {
 				/* Move the content out of the box if it fits, release the box */
 				if (AZ_CLASS_FROM_IMPL(src_impl)->instance_size <= dst_size) {
-					az_value_transfer (src_impl, dst_val, src_val);
+					az_value_transfer_raw (src_impl, dst_val, src_val);
 					az_boxed_value_unref (value_box);
 					*dst_impl = src_impl;
 				}
@@ -211,9 +183,9 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 			}
 			/* plain values: nothing to do */
 		} else if (autobox) {
-			*dst_impl = az_value_copy_autobox (src_impl, dst_val, src_val, dst_size);
+			az_value_copy (src_impl, dst_impl, dst_val, dst_size, src_val);
 		} else {
-			az_value_copy (src_impl, dst_val, src_val);
+			az_value_copy_raw (src_impl, dst_val, src_val);
 			*dst_impl = src_impl;
 		}
 		return AZ_CONVERSION_EXACT;
@@ -245,7 +217,7 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 				const AZImplementation *sub_impl = az_instance_get_interface (box->impl, box->inst, to_type, &sub_inst);
 				if (sub_impl) {
 					/* Re-box the original containing value (lifecycle) with the resolved interface */
-					AZBoxedInterface *new_box = az_boxed_interface_new (box->val_impl, az_value_get_inst (box->val_impl, &box->val), sub_impl, sub_inst);
+					AZBoxedInterface *new_box = az_boxed_interface_new (box->val_impl, az_value_get_inst_raw (box->val_impl, &box->val), sub_impl, sub_inst);
 					/* On transfer the old box is consumed */
 					if (transfer) az_boxed_interface_unref (box);
 					dst_val->reference = &new_box->reference;
@@ -275,7 +247,7 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 		 * or naked interface container - the lifetime is caller-managed); on transfer
 		 * the slot's own reference is consumed (no hidden leaked reference) */
 		void *sub_inst;
-		const AZImplementation *sub_impl = az_instance_get_interface (src_impl, az_value_get_inst (src_impl, src_val), to_type, &sub_inst);
+		const AZImplementation *sub_impl = az_instance_get_interface (src_impl, az_value_get_inst_raw (src_impl, src_val), to_type, &sub_inst);
 		if (!sub_impl) return AZ_CONVERSION_FAILED;
 		if (transfer && AZ_IMPL_IS_REFERENCE(src_impl) && src_val->reference) {
 			/* The caller must hold an additional reference (the slot's is consumed) */
@@ -291,51 +263,37 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 }
 
 AZConversionResult
-az_value_convert (const AZImplementation **dst_impl, AZValue *dst_val, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type)
-{
-	/* No boxing: boxed values and boxed interfaces are plain reference types */
-	return az_value_convert_internal (dst_impl, dst_val, 0, src_impl, src_val, to_type, conversion_type, 0, 0);
-}
-
-AZConversionResult
-az_value_convert_autobox (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type)
+az_value_convert (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type)
 {
 	return az_value_convert_internal (dst_impl, dst_val, dst_size, src_impl, src_val, to_type, conversion_type, 1, 0);
 }
 
 AZConversionResult
-az_value_convert_in_place (const AZImplementation **impl, AZValue *val, unsigned int to_type, AZConversionType conversion_type)
-{
-	/* In-place conversion (dst == src), no boxing */
-	return az_value_convert_internal (impl, val, 0, *impl, val, to_type, conversion_type, 0, 1);
-}
-
-AZConversionResult
-az_value_convert_in_place_autobox (const AZImplementation **impl, AZValue *val, unsigned int size, unsigned int to_type, AZConversionType conversion_type)
+az_value_convert_in_place (const AZImplementation **impl, AZValue *val, unsigned int size, unsigned int to_type, AZConversionType conversion_type)
 {
 	/* In-place conversion (dst == src), boxing if needed */
 	return az_value_convert_internal (impl, val, size, *impl, val, to_type, conversion_type, 1, 1);
 }
 
 int64_t
-az_value_to_string_autobox (const AZImplementation *impl, const AZValue *val, uint8_t *d, uint64_t dlen)
+az_value_to_string (const AZImplementation *impl, const AZValue *val, uint8_t *d, uint64_t dlen)
 {
 	if (!impl) {
 		if (d && dlen) d[0] = 0;
 		return 0;
 	}
-	void *inst;
-	impl = az_value_get_inst_autobox(impl, val, &inst);
-	return az_instance_to_string (impl, inst, d, dlen);
+	const AZImplementation *content_impl;
+	void *inst = az_value_get_inst(impl, val, &content_impl);
+	return az_instance_to_string (content_impl, inst, d, dlen);
 }
 
 uint8_t *
-az_value_to_string_autobox_new (const AZImplementation *impl, const AZValue *val)
+az_value_to_string_new (const AZImplementation *impl, const AZValue *val)
 {
-	int64_t dlen = az_value_to_string_autobox(impl, val, NULL, 0);
+	int64_t dlen = az_value_to_string(impl, val, NULL, 0);
 	if (dlen < 0) return NULL;
 	uint8_t *buf = (uint8_t *) malloc((size_t) dlen + 1);
 	if (!buf) return NULL;
-	az_value_to_string_autobox(impl, val, buf, (uint64_t) dlen + 1);
+	az_value_to_string(impl, val, buf, (uint64_t) dlen + 1);
 	return buf;
 }

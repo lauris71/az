@@ -103,7 +103,7 @@ array_list_contains (const AZCollectionImplementation *coll_impl, AZCollection *
 	AZArrayList *alist = (AZArrayList *) collection_inst;
 	for (uint64_t i = 0; i < alist->size; i++) {
 		AZArrayListEntry *entry = az_array_list_get_entry(alist, i);
-		if (az_value_equals_instance_autobox(entry->impl, (const AZValue *) entry->val, impl, inst)) return 1;
+		if (az_value_is_identical_to_inst(entry->impl, (const AZValue *) entry->val, impl, inst)) return 1;
 	}
 	return 0;
 }
@@ -114,7 +114,11 @@ array_list_get_element (const AZListImplementation *list_impl, void *list_inst, 
 	AZArrayList *alist = (AZArrayList *) list_inst;
 	AZArrayListEntry *entry = az_array_list_get_entry(alist, idx);
 	if (entry->impl) {
-		return az_value_copy_autobox (entry->impl, val, (const AZValue *) entry->val, size);
+		{
+		const AZImplementation *result;
+		if (az_value_copy (entry->impl, &result, val, size, (const AZValue *) entry->val) != AZ_OK) return NULL;
+		return result;
+	}
 	}
 	return entry->impl;
 }
@@ -147,8 +151,7 @@ az_array_list_set_element (AZArrayList *alist, unsigned int idx, const AZImpleme
 	arikkei_return_val_if_fail(idx < alist->size, AZ_INVALID_VALUE);
 	AZArrayListEntry *entry = az_array_list_get_entry(alist, idx);
 	az_value_clear(entry->impl, (AZValue *) entry->val);
-	entry->impl = az_value_set_from_inst_autobox(impl, (AZValue *) entry->val, alist->val_size, inst);
-	return AZ_OK;
+	return az_value_set(impl, &entry->impl, (AZValue *) entry->val, alist->val_size, inst);
 }
 
 int
@@ -163,7 +166,8 @@ az_array_list_append(AZArrayList *alist, const AZImplementation *impl, void *ins
 		alist->data_size = new_size;
 	}
 	AZArrayListEntry *entry = az_array_list_get_entry(alist, alist->size);
-	entry->impl = az_value_set_from_inst_autobox(impl, (AZValue *) entry->val, alist->val_size, inst);
+	int result = az_value_set(impl, &entry->impl, (AZValue *) entry->val, alist->val_size, inst);
+	if (result != AZ_OK) return result;
 	alist->size += 1;
 	return AZ_OK;
 }
@@ -182,7 +186,8 @@ az_array_list_insert(AZArrayList *alist, unsigned int idx, const AZImplementatio
 	}
 	AZArrayListEntry *entry = az_array_list_get_entry(alist, idx);
 	memmove((char *) entry + az_array_list_entry_size(alist), (char *) entry, (alist->size - idx) * az_array_list_entry_size(alist));
-	entry->impl = az_value_set_from_inst_autobox(impl, (AZValue *) entry->val, alist->val_size, inst);
+	int result = az_value_set(impl, &entry->impl, (AZValue *) entry->val, alist->val_size, inst);
+	if (result != AZ_OK) return result;
 	alist->size += 1;
 	return AZ_OK;
 }

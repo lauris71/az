@@ -104,10 +104,8 @@ az_instance_finalize_recursive (const AZClass *klass, const AZImplementation *im
 void
 az_instance_init (const AZImplementation *impl, void *inst)
 {
-#ifdef AZ_SAFETY_CHECKS
 	arikkei_return_if_fail(impl != NULL);
 	arikkei_return_if_fail(inst != NULL);
-#endif
     AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
 #ifdef AZ_SAFETY_CHECKS
 	arikkei_return_if_fail (!AZ_CLASS_IS_ABSTRACT(klass));
@@ -123,10 +121,8 @@ az_instance_init (const AZImplementation *impl, void *inst)
 void
 az_instance_finalize (const AZImplementation *impl, void *inst)
 {
-#ifdef AZ_SAFETY_CHECKS
 	arikkei_return_if_fail (impl != NULL);
 	arikkei_return_if_fail (inst != NULL);
-#endif
     AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
 #ifdef AZ_SAFETY_CHECKS
 	arikkei_return_if_fail (!AZ_CLASS_IS_ABSTRACT(klass));
@@ -212,6 +208,7 @@ az_instance_new_array (unsigned int type, unsigned int n_elements)
 void
 az_instance_delete (unsigned int type, void *instance)
 {
+	arikkei_return_if_fail(instance != NULL);
 #ifdef AZ_SAFETY_CHECKS
 	arikkei_return_if_fail(az_type_is_valid(type));
 	arikkei_return_if_fail(!AZ_TYPE_IS_INTERFACE(type));
@@ -224,6 +221,8 @@ az_instance_delete (unsigned int type, void *instance)
 void
 az_instance_free_with_class (AZClass *klass, void *instance)
 {
+	arikkei_return_if_fail(klass != NULL);
+	arikkei_return_if_fail(instance != NULL);
 	const AZInstanceAllocator *allocator = (klass->allocator_idx) ? az_allocators[klass->allocator_idx] : NULL;
 	if (allocator && allocator->free) {
 		allocator->free (klass, instance);
@@ -235,6 +234,7 @@ az_instance_free_with_class (AZClass *klass, void *instance)
 void
 az_instance_free (unsigned int type, void *instance)
 {
+	arikkei_return_if_fail(instance != NULL);
 #ifdef AZ_SAFETY_CHECKS
 	arikkei_return_if_fail(az_type_is_valid(type));
 	arikkei_return_if_fail(!AZ_TYPE_IS_INTERFACE(type));
@@ -245,6 +245,7 @@ az_instance_free (unsigned int type, void *instance)
 void
 az_instance_delete_array (unsigned int type, void *elements, unsigned int nelements)
 {
+	arikkei_return_if_fail(elements != NULL);
 #ifdef AZ_SAFETY_CHECKS
 	arikkei_return_if_fail(az_type_is_valid(type));
 	arikkei_return_if_fail(!AZ_TYPE_IS_INTERFACE(type));
@@ -266,46 +267,89 @@ az_instance_delete_array (unsigned int type, void *elements, unsigned int neleme
 unsigned int
 az_instance_is_a(const AZImplementation *impl, void *inst, unsigned int type)
 {
-#ifdef AZ_SAFETY_CHECKS
-	arikkei_return_val_if_fail(impl != NULL, 0);
-	arikkei_return_val_if_fail(inst != NULL, 0);
-#endif
-	if (impl == &AZBoxedValueKlass.klass.impl) {
+	/* Untyped null has no type */
+	if (!impl) return 0;
+	if ((impl == &AZBoxedValueKlass.klass.impl) && inst) {
 		/* Boxed values are a special case: the underlying type is checked */
 		AZBoxedValue *boxed = (AZBoxedValue *) inst;
 		return az_type_is_a(AZ_CLASS_TYPE(boxed->klass), type);
-	} else if (impl == &AZBoxedInterfaceKlass.klass.impl) {
+	} else if ((impl == &AZBoxedInterfaceKlass.klass.impl) && inst) {
 		/* Boxed interfaces are a special case: the underlying type is checked */
 		AZBoxedInterface *boxed = (AZBoxedInterface *) inst;
 		return az_type_is_a(AZ_IMPL_TYPE(boxed->impl), type);
 	}
+	/* Typed nulls answer for the type itself (a null box does not dig) */
 	return az_type_is_a(AZ_IMPL_TYPE(impl), type);
 }
 
 unsigned int
 az_instance_implements(const AZImplementation *impl, void *inst, unsigned int type)
 {
-#ifdef AZ_SAFETY_CHECKS
-	arikkei_return_val_if_fail(impl != NULL, 0);
-	arikkei_return_val_if_fail(inst != NULL, 0);
-#endif
-	if (impl == &AZBoxedValueKlass.klass.impl) {
+	/* Untyped null has no type */
+	if (!impl) return 0;
+	if ((impl == &AZBoxedValueKlass.klass.impl) && inst) {
 		AZBoxedValue *boxed = (AZBoxedValue *) inst;
 		return az_type_implements(AZ_CLASS_TYPE(boxed->klass), type);
-	} else if (impl == &AZBoxedInterfaceKlass.klass.impl) {
+	} else if ((impl == &AZBoxedInterfaceKlass.klass.impl) && inst) {
 		AZBoxedInterface *boxed = (AZBoxedInterface *) inst;
 		return az_type_implements(AZ_IMPL_TYPE(boxed->impl), type);
 	}
+	/* Typed nulls answer for the type itself (a null box does not dig) */
 	return az_type_implements(AZ_IMPL_TYPE(impl), type);
+}
+
+unsigned int
+az_instance_is_identical (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs)
+{
+	/* Nulls: (NULL, *) is the untyped null (the instance is not checked),
+	 * (impl, NULL) is a typed null. Untyped nulls are identical to each other
+	 * and to nothing else; typed nulls are identical iff the implementations
+	 * match. A typed null of boxed interface type presents no view - it is
+	 * only identical to another one. */
+	if (!lhs_impl && !rhs_impl) return 1;
+	if (!lhs_impl || !rhs_impl) return 0;
+	/* Dig into boxed interfaces: a box presents (view impl, container) */
+	const AZBoxedInterface *l_box = (lhs_impl == (const AZImplementation *) &AZBoxedInterfaceKlass) ? (const AZBoxedInterface *) lhs : NULL;
+	const AZBoxedInterface *r_box = (rhs_impl == (const AZImplementation *) &AZBoxedInterfaceKlass) ? (const AZBoxedInterface *) rhs : NULL;
+	const AZImplementation *l_view = l_box ? l_box->impl : lhs_impl;
+	const AZImplementation *r_view = r_box ? r_box->impl : rhs_impl;
+	const void *l_inst = l_box ? l_box->inst : lhs;
+	const void *r_inst = r_box ? r_box->inst : rhs;
+	/* The presented views have to match */
+	if (l_view != r_view) return 0;
+	/* Typed nulls: identical iff both are null */
+	if (!l_inst || !r_inst) return l_inst == r_inst;
+	if (l_box && r_box && (l_box->val_impl != r_box->val_impl)) return 0;
+	const AZImplementation *cont_impl = l_box ? l_box->val_impl : (r_box ? r_box->val_impl : NULL);
+	if (cont_impl && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(cont_impl))) {
+		/* Value container: the container data is the identity */
+		AZClass *klass = AZ_CLASS_FROM_IMPL(cont_impl);
+		if (!klass->instance_size) return 1;
+		if (l_box && r_box) return !memcmp (&l_box->val, &r_box->val, klass->instance_size);
+		/* One boxed side: relocate the naked view to its container (the offset
+		 * is fixed per (container class, interface)) and compare the data */
+		const AZBoxedInterface *box = l_box ? l_box : r_box;
+		const void *naked_inst = l_box ? r_inst : l_inst;
+		ptrdiff_t delta = (const char *) box->inst - (const char *) &box->val;
+		const void *naked_cont = (const char *) naked_inst - delta;
+		return !memcmp (naked_cont, &box->val, klass->instance_size);
+	}
+	/* Reference containers and naked views: identity is the view pointer,
+	 * values are their data (see the header note on naked interface views
+	 * of value types) */
+	if (l_view && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(l_view))) {
+		AZClass *klass = AZ_CLASS_FROM_IMPL(l_view);
+		if (klass->instance_size) return !memcmp (l_inst, r_inst, klass->instance_size);
+		return 1;
+	}
+	return l_inst == r_inst;
 }
 
 int64_t
 az_instance_serialize (const AZImplementation *impl, void *inst, uint8_t *d, uint64_t dlen)
 {
-#ifdef AZ_SAFETY_CHECKS
 	arikkei_return_val_if_fail (impl != NULL, 0);
 	arikkei_return_val_if_fail (inst != NULL, 0);
-#endif
 	AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
 	return (klass->serialize) ? klass->serialize (impl, inst, d, dlen) : 0;
 }
@@ -368,13 +412,17 @@ az_instance_get_interface (const AZImplementation *impl, void *inst, unsigned in
 const AZImplementation *
 az_value_get_interface (const AZImplementation *impl, const AZValue *val, unsigned int if_type, void **if_inst)
 {
-	return az_instance_get_interface (impl, az_value_get_inst (impl, val), if_type, if_inst);
+	const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst (impl, val, &content_impl);
+	return az_instance_get_interface (content_impl, content_inst, if_type, if_inst);
 }
 
 const AZImplementation *
 az_value_get_interface_autobox (const AZImplementation *impl, const AZValue *val, unsigned int if_type, AZValue *dst)
 {
-	return az_instance_get_interface_autobox (impl, az_value_get_inst (impl, val), if_type, dst);
+	const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst (impl, val, &content_impl);
+	return az_instance_get_interface_autobox (content_impl, content_inst, if_type, dst);
 }
 
 int
@@ -553,7 +601,7 @@ az_set_property_by_id (const AZClass *def_klass, const AZImplementation *impl, v
 				return AZ_INTERNAL_INCONSISTENCY;
 			}
 		} else {
-			az_value_set_from_inst (prop_impl, val, prop_inst);
+			az_value_set_raw (prop_impl, val, prop_inst);
 		}
 	} else if (AZ_FIELD_WRITE(prop) == AZ_FIELD_WRITE_PACKED) {
 		AZPackedValue *val;
@@ -636,7 +684,7 @@ az_get_property_by_id(const AZClass *def_klass, const AZImplementation *impl, vo
 			} else {
 				AZClass *prop_class = AZ_CLASS_FROM_TYPE(prop->type);
 				arikkei_return_val_if_fail (AZ_CLASS_IS_FINAL(prop_class), AZ_INTERNAL_INCONSISTENCY);
-				*prop_impl = az_value_copy_autobox (&prop_class->impl, prop_val, src, val_size);
+				az_value_copy (&prop_class->impl, prop_impl, prop_val, val_size, src);
 			}
 			return AZ_OK;
 		}
@@ -654,7 +702,7 @@ az_get_property_by_id(const AZClass *def_klass, const AZImplementation *impl, vo
 			}
 			AZClass *prop_class = AZ_CLASS_FROM_TYPE(prop->type);
 			arikkei_return_val_if_fail (AZ_CLASS_IS_FINAL(prop_class), AZ_INTERNAL_INCONSISTENCY);
-			*prop_impl = az_value_set_from_inst_autobox (&prop_class->impl, prop_val, val_size, src);
+			az_value_set (&prop_class->impl, prop_impl, prop_val, val_size, src);
 			return AZ_OK;
 		}
 		case AZ_FIELD_READ_PACKED: {
@@ -669,13 +717,13 @@ az_get_property_by_id(const AZClass *def_klass, const AZImplementation *impl, vo
 			} else {
 				src = (AZPackedValue *) ((char *) klass + prop->offset);
 			}
-			*prop_impl = az_value_copy_autobox (src->impl, prop_val, &src->v, val_size);
+			az_value_copy (src->impl, prop_impl, prop_val, val_size, &src->v);
 			return AZ_OK;
 		}
 		case AZ_FIELD_READ_STORED_STATIC:
 			/* Packed value inside field definition */
 			if (prop->value.impl) {
-				*prop_impl = az_value_copy_autobox (prop->value.impl, prop_val, &prop->value.v, val_size);
+				az_value_copy (prop->value.impl, prop_impl, prop_val, val_size, &prop->value.v);
 			} else {
 				*prop_impl = NULL;
 			}
@@ -688,4 +736,13 @@ az_get_property_by_id(const AZClass *def_klass, const AZImplementation *impl, vo
 			break;
 	}
 	return AZ_INTERNAL_INCONSISTENCY;
+}
+
+uint32_t
+az_instance_get_signature (const AZImplementation *impl, const void *inst)
+{
+	const AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
+	const AZClassGenerics *generics = az_class_generics (klass);
+	if (generics && generics->get_signature) return generics->get_signature (impl, inst);
+	return 0;
 }

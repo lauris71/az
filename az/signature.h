@@ -55,6 +55,22 @@ struct _AZSignature {
 	uint32_t params[];
 };
 
+/**
+ * @brief Get the typecode of a signature, interning it if needed
+ *
+ * The generic signature creation entry. The head must be registered before
+ * interning (its class provides the parameterized parent resolution). Signature
+ * nodes are interned (hash-consed) and permanent; equal (head, flags, params)
+ * share one node and one typecode.
+ *
+ * @param head the plain typecode of the signature head
+ * @param n_params the number of head parameters (<= 255)
+ * @param params the head parameter typecodes (may contain signature typecodes)
+ * @param sig_flags the signature flags (AZSignatureFlags)
+ * @return the signature typecode, or 0 on error
+ */
+uint32_t az_signature_get_type (unsigned int head, unsigned int n_params, const uint32_t *params, unsigned int sig_flags);
+
 const AZFunctionSignature* az_function_signature_new(unsigned int flags, unsigned int ret_type, unsigned int n_args, const unsigned int arg_types[]);
 const AZFunctionSignature *az_function_signature_new_va(unsigned int flags, unsigned int ret_type, unsigned int n_args, ...);
 const AZFunctionSignature* az_function_signature_new_with_this(unsigned int flags, unsigned int this_type, unsigned int ret_type, unsigned int n_args, const unsigned int arg_types[]);

@@ -200,7 +200,7 @@ az_boxed_interface_new (const AZImplementation *impl, void *inst, const AZImplem
 	arikkei_return_val_if_fail (!klass->instance_size || (((const char *) if_inst >= (const char *) inst) && ((const char *) if_inst < (const char *) inst + klass->instance_size)), NULL);
 #endif
 	AZBoxedInterface *boxed = boxed_iface_container_new(impl);
-	az_value_set_from_inst (impl, &boxed->val, inst);
+	az_value_set_raw (impl, &boxed->val, inst);
 	boxed->impl = if_impl;
 	if (AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(impl))) {
 		/* The given view points into the source value; relocate it to the box's copy */
@@ -220,11 +220,11 @@ az_boxed_interface_new_from_impl_value (const AZImplementation *impl, const AZVa
 	arikkei_return_val_if_fail (AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(impl)) || AZ_TYPE_IS_REFERENCE(AZ_IMPL_TYPE(impl)), NULL);
 	arikkei_return_val_if_fail (!AZ_TYPE_IS_BOXED(AZ_IMPL_TYPE(impl)), NULL);
 	void *sub_inst;
-	const AZImplementation *sub_impl = az_instance_get_interface (impl, az_value_get_inst(impl, val), type, &sub_inst);
+	const AZImplementation *sub_impl = az_instance_get_interface (impl, az_value_get_inst_raw(impl, val), type, &sub_inst);
 	arikkei_return_val_if_fail(sub_impl != NULL, NULL);
 	AZBoxedInterface *boxed = boxed_iface_container_new(impl);
-	az_value_copy(impl, &boxed->val, val);
-	boxed->impl = az_instance_get_interface (impl, az_value_get_inst(impl, &boxed->val), type, &boxed->inst);
+	az_value_copy_raw(impl, &boxed->val, val);
+	boxed->impl = az_instance_get_interface (impl, az_value_get_inst_raw(impl, &boxed->val), type, &boxed->inst);
 	return boxed;
 }
 
@@ -233,7 +233,9 @@ az_boxed_interface_new_from_impl_value_autobox (const AZImplementation *impl, co
 {
 	/* Single decision table lives in az_instance_get_interface_autobox */
 	AZValue dst;
-	const AZImplementation *if_impl = az_instance_get_interface_autobox (impl, az_value_get_inst (impl, val), type, &dst);
+	const AZImplementation *content_impl;
+	void *content_inst = az_value_get_inst (impl, val, &content_impl);
+	const AZImplementation *if_impl = az_instance_get_interface_autobox (content_impl, content_inst, type, &dst);
 	if (!if_impl) return NULL;
 	/* Not boxable (plain block container or naked interface) - no lifecycle to own */
 	if (AZ_IMPL_TYPE(if_impl) != AZ_TYPE_BOXED_INTERFACE) return NULL;
@@ -251,8 +253,8 @@ az_boxed_interface_new_from_impl_instance (const AZImplementation *impl, void *i
 	const AZImplementation *sub_impl = az_instance_get_interface (impl, inst, type, &sub_inst);
 	arikkei_return_val_if_fail(sub_impl != NULL, NULL);
 	AZBoxedInterface *boxed = boxed_iface_container_new(impl);
-	az_value_set_from_inst (impl, &boxed->val, inst);
-	boxed->impl = az_instance_get_interface (impl, az_value_get_inst(impl, &boxed->val), type, &boxed->inst);
+	az_value_set_raw (impl, &boxed->val, inst);
+	boxed->impl = az_instance_get_interface (impl, az_value_get_inst_raw(impl, &boxed->val), type, &boxed->inst);
 	return boxed;
 }
 
@@ -273,7 +275,7 @@ az_instance_get_interface_autobox(const AZImplementation *impl, void *inst, unsi
 		void *sub_inst;
 		const AZImplementation *sub_impl = az_instance_get_interface(impl, inst, if_type, &sub_inst);
 		if (!sub_impl) return NULL;
-		az_value_set_from_inst (sub_impl, dst, sub_inst);
+		az_value_set_raw (sub_impl, dst, sub_inst);
 		return sub_impl;
 	}
 	if (impl == &AZBoxedInterfaceKlass.klass.impl) {
@@ -290,7 +292,7 @@ az_instance_get_interface_autobox(const AZImplementation *impl, void *inst, unsi
 		}
 		/* Sub-interface */
 		AZBoxedInterface *new_box = boxed_iface_container_new(boxed->val_impl);
-		az_value_copy(boxed->val_impl, &new_box->val, &boxed->val);
+		az_value_copy_raw(boxed->val_impl, &new_box->val, &boxed->val);
 		new_box->impl = sub_impl;
 		if (AZ_IMPL_IS_VALUE(boxed->val_impl)) {
 			/* Container is value, sub_inst points to existing instance, need pointer magic */
@@ -302,6 +304,10 @@ az_instance_get_interface_autobox(const AZImplementation *impl, void *inst, unsi
 		}
 		az_value_transfer_reference (dst, &new_box->reference);
 		return &AZBoxedInterfaceKlass.klass.impl;
+	}
+	if ((impl == &AZBoxedValueKlass.klass.impl || impl == &AZBoxedInterfaceKlass.klass.impl) && !inst) {
+		/* Typed null box: presents no view */
+		return NULL;
 	}
 	if (impl == &AZBoxedValueKlass.klass.impl) {
 		/* Boxed value, unbox first */
@@ -315,7 +321,7 @@ az_instance_get_interface_autobox(const AZImplementation *impl, void *inst, unsi
 		void *sub_inst;
 		const AZImplementation *sub_impl = az_instance_get_interface(impl, inst, if_type, &sub_inst);
 		if (!sub_impl) return NULL;
-		az_value_set_from_inst (sub_impl, dst, sub_inst);
+		az_value_set_raw (sub_impl, dst, sub_inst);
 		return sub_impl;
 	}
 	AZBoxedInterface *boxed = az_boxed_interface_new_from_impl_instance(impl, inst, if_type);

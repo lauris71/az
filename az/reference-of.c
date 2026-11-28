@@ -49,24 +49,24 @@ az_reference_of_get_type (unsigned int instance_type)
 	static unsigned int *subtypes = NULL;
 	arikkei_return_val_if_fail (AZ_TYPE_IS_VALUE(instance_type), 0);
 	AZ_TYPES_LOCK();
-	if (AZ_TYPE_INDEX(instance_type) >= num_subtypes) {
-		unsigned int new_size = (AZ_TYPE_INDEX(instance_type) + 1 + 255) & 0xffffff00;
+	if (AZ_TYPE_SLOT(instance_type) >= num_subtypes) {
+		unsigned int new_size = (AZ_TYPE_SLOT(instance_type) + 1 + 255) & 0xffffff00;
 		subtypes = realloc (subtypes, new_size * sizeof (unsigned int));
 		memset (&subtypes[num_subtypes], 0, (new_size - num_subtypes) * sizeof (unsigned int));
 		num_subtypes = new_size;
 	}
-	if (!subtypes[AZ_TYPE_INDEX(instance_type)]) {
+	if (!subtypes[AZ_TYPE_SLOT(instance_type)]) {
 		/* Only value types; the instance typecode is passed as data and resolved at
 		 * class construction (sizes and name are derived there), so reserving the
 		 * composite type does not force construction of the instance type */
-		az_register_composite_type (&subtypes[AZ_TYPE_INDEX(instance_type)], (const uint8_t *) "ReferenceOf", AZ_TYPE_ABSTRACT_REFERENCE_OF, sizeof (AZReferenceOfClass), sizeof (AZReferenceOf), AZ_FLAG_FINAL,
+		az_register_composite_type (&subtypes[AZ_TYPE_SLOT(instance_type)], (const uint8_t *) "ReferenceOf", AZ_TYPE_ABSTRACT_REFERENCE_OF, sizeof (AZReferenceOfClass), sizeof (AZReferenceOf), AZ_FLAG_FINAL,
 			0, 0,
 			(void (*) (AZClass *, void *)) reference_of_class_init,
 			(void (*) (const AZImplementation *, void *)) reference_of_instance_init,
 			(void (*) (const AZImplementation *, void *)) reference_of_instance_finalize,
 			(void *) (uintptr_t) instance_type);
 	}
-	unsigned int type = subtypes[AZ_TYPE_INDEX(instance_type)];
+	unsigned int type = subtypes[AZ_TYPE_SLOT(instance_type)];
 	AZ_TYPES_UNLOCK();
 	return type;
 }

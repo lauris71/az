@@ -93,16 +93,48 @@ az_value_set_null (AZValue *dst)
 }
 
 /**
- * @brief initialize a value location
- * 
+ * @brief Initialize a value location, boxing if needed
+ *
  * For value types it calls the constructor, for block types sets pointer to null.
  * NULL implementation initializes to untyped null.
- * 
- * @param impl the type implementation
+ * A value type that does not fit into the destination slot is initialized inside
+ * a new boxed value.
+ *
+ * @param impl the type implementation (NULL for untyped null)
+ * @param dst_impl result: the implementation actually stored in dst (@c impl if the value fits, @c AZ_BOXED_VALUE_IMPL if boxed, NULL for untyped null)
+ * @param dst the destination value (uninitialized)
+ * @param dst_size the size of the destination slot (larger values are boxed)
+ * @return AZ_OK, or AZ_OUT_OF_MEMORY if boxing allocation fails
+ */
+int az_value_init (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size);
+
+/**
+ * @brief Initialize a value location of given type, boxing if needed
+ *
+ * @param type the type of the value (0 for untyped null)
+ * @param dst_impl result: the implementation actually stored in dst (see az_value_init)
+ * @param dst the destination value (uninitialized)
+ * @param dst_size the size of the destination slot (larger values are boxed)
+ * @return AZ_OK, or AZ_OUT_OF_MEMORY if boxing allocation fails
+ */
+static inline int
+az_value_init_by_type (unsigned int type, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size)
+{
+	return az_value_init (type ? AZ_IMPL_FROM_TYPE(type) : NULL, dst_impl, dst, dst_size);
+}
+
+/**
+ * @brief Initialize a value location (representation-exact, no boxing)
+ *
+ * For value types it calls the constructor, for block types sets pointer to null.
+ * NULL implementation initializes to untyped null.
+ * The caller has to know that the content fits the destination.
+ *
+ * @param impl the type implementation (NULL for untyped null)
  * @param val the destination value (uninitialized)
  */
 static inline void
-az_value_init (const AZImplementation *impl, AZValue *val)
+az_value_init_raw (const AZImplementation *impl, AZValue *val)
 {
 	if (!impl) {
 		az_value_set_null (val);
@@ -111,51 +143,6 @@ az_value_init (const AZImplementation *impl, AZValue *val)
 	} else if (AZ_IMPL_IS_BLOCK(impl)) {
 		val->block = NULL;
 	}
-}
-
-/**
- * @brief initialize a value location
- * 
- * For value types it calls the constructor, for block types sets pointer to null.
- * 
- * @param val the destination value (uninitialized)
- * @param type the type of value
- */
-static inline void
-az_value_init_by_type (AZValue *val, unsigned int type)
-{
-	if (!type) {
-		/* Untyped null */
-		az_value_set_null (val);
-	} else if (AZ_TYPE_IS_VALUE(type)) {
-		az_instance_init_by_type(val, type);
-	} else if (AZ_TYPE_IS_BLOCK(type)) {
-		val->block = NULL;
-	}
-}
-
-/**
- * @brief Initialize a value location, boxing if needed
- * 
- * @param impl the type implementation
- * @param dst the destination value (uninitialized)
- * @param size the size of the destination value
- * @return the actual implementation used for the value (@c impl if the value fits into @c size bytes, otherwise @c AZ_BOXED_VALUE_IMPL)
- */
-const AZImplementation *az_value_init_autobox(const AZImplementation *impl, AZValue *dst, unsigned int size);
-
-/**
- * @brief Initialize a value location, boxing if needed 
- * 
- * @param dst the destination value (uninitialized)
- * @param size the size of the destination value
- * @param type the type of value
- * @return the actual implementation used for the value (@c impl if the value fits into @c size bytes, otherwise @c AZ_BOXED_VALUE_IMPL)
- */
-static inline const AZImplementation *
-az_value_init_by_type_autobox(AZValue *dst, unsigned int size, unsigned int type)
-{
-	return az_value_init_autobox(AZ_IMPL_FROM_TYPE(type), dst, size);
 }
 
 /**
@@ -190,7 +177,7 @@ az_value_clear (const AZImplementation *impl, AZValue *val)
  * @param src the source value
  */
 static inline void
-az_value_transfer (const AZImplementation *impl, AZValue *dst, const AZValue *src)
+az_value_transfer_raw (const AZImplementation *impl, AZValue *dst, const AZValue *src)
 {
 	if (dst == src) return;   /* Self-transfer is a no-op */
 	if (impl) {
@@ -204,19 +191,20 @@ az_value_transfer (const AZImplementation *impl, AZValue *dst, const AZValue *sr
 }
 
 /**
- * @brief tranfer a value to a new location, boxing/unboxing if needed
- * 
- * If the src value does not fit into size bytes, AZBoxedValue is created at dst. If the src
- * is an AZBoxedValue but the value fits into dst, the actual value is unboxed to dst.
- * After the transfer src will be in uninitialized state.
- * 
- * @param impl the src implemntation
+ * @brief Transfer a value to a new location, boxing/unboxing if needed
+ *
+ * If the src value does not fit into the destination slot, it is transferred
+ * into a new boxed value. If the src is an AZBoxedValue whose content fits,
+ * the content is unboxed to dst. After the transfer src is in uninitialized state.
+ *
+ * @param impl the src implementation (NULL for untyped null)
+ * @param dst_impl result: the implementation actually stored in dst (see az_value_set)
  * @param dst the destination (uninitialized)
- * @param src the source value
- * @param size the size of the destination value
- * @return the dst implementation (may be changed by boxing/unboxing)
+ * @param dst_size the size of the destination slot (larger values are boxed)
+ * @param src the source value (consumed)
+ * @return AZ_OK, or AZ_OUT_OF_MEMORY if boxing allocation fails
  */
-const AZImplementation *az_value_transfer_autobox(const AZImplementation *impl, AZValue *dst, AZValue *src, unsigned int size);
+int az_value_transfer (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size, AZValue *src);
 
 /**
  * @brief copy a value to a new location
@@ -234,7 +222,7 @@ const AZImplementation *az_value_transfer_autobox(const AZImplementation *impl, 
  * @param src the source value
  */
 static inline void
-az_value_copy (const AZImplementation *impl, AZValue *dst, const AZValue *src)
+az_value_copy_raw (const AZImplementation *impl, AZValue *dst, const AZValue *src)
 {
 	/* Self-copy is a caller error: after copy the caller is free to clear src, which
 	 * would lose the only reference. We cannot do anything else, so warn and no-op */
@@ -253,85 +241,77 @@ az_value_copy (const AZImplementation *impl, AZValue *dst, const AZValue *src)
 }
 
 /**
- * @brief copy a value to a new location, boxing/unboxing if needed
- * 
- * Copy data from initialized src to uninitialized dst. After the operation src will reamin intact.
- * If the source does not fit into size bytes AZBoxedValue is created in dst. If src
- * is AZBoxedValue but the value fits into dst the actual value is copied.
- * 
- * @param impl the src implemntation
+ * @brief Copy a value to a new location, boxing/unboxing if needed
+ *
+ * Copy data from initialized src to uninitialized dst. After the operation src
+ * remains intact. If the src value does not fit into the destination slot, a
+ * copy is created inside a new boxed value. If the src is an AZBoxedValue whose
+ * content fits, the content is unboxed to dst.
+ *
+ * @param impl the src implementation (NULL for untyped null)
+ * @param dst_impl result: the implementation actually stored in dst (see az_value_set)
  * @param dst the destination (uninitialized)
- * @param src the source value
- * @param size the size of the destination value
- * @return the dst implementation (may be changed by boxing/unboxing)
+ * @param dst_size the size of the destination slot (larger values are boxed)
+ * @param src the source value (remains intact)
+ * @return AZ_OK, or AZ_OUT_OF_MEMORY if boxing allocation fails
  */
-const AZImplementation *az_value_copy_autobox(const AZImplementation *impl, AZValue *dst, const AZValue *src, unsigned int size);
+int az_value_copy (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size, const AZValue *src);
 
 /**
- * @brief set value from instance
- * 
- * @param impl the type implementation
- * @param dst the destination (uninitialized)
+ * @brief Set a value from an instance, boxing if needed
+ *
+ * The instance is the only source a value can be set from (values use
+ * az_value_copy/az_value_transfer). If the value does not fit into the
+ * destination slot, it is set inside a new boxed value. References are held.
+ *
+ * @param impl the type implementation (NULL for untyped null)
+ * @param dst_impl result: the implementation actually stored in dst (@c impl if the value fits, @c AZ_BOXED_VALUE_IMPL if boxed, NULL for untyped null)
+ * @param dst the destination value (uninitialized)
+ * @param dst_size the size of the destination slot (larger values are boxed)
  * @param inst the source instance
+ * @return AZ_OK, or AZ_OUT_OF_MEMORY if boxing allocation fails
  */
-void az_value_set_from_inst (const AZImplementation *impl, AZValue *dst, void *inst);
+int az_value_set (const AZImplementation *impl, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size, void *inst);
 
 /**
- * @brief set value from instance
- * 
- * @param dst the destination (uninitialized)
+ * @brief Set a value of given type from an instance, boxing if needed
+ *
+ * @param type the type of the instance (0 for untyped null)
+ * @param dst_impl result: the implementation actually stored in dst (see az_value_set)
+ * @param dst the destination value (uninitialized)
+ * @param dst_size the size of the destination slot (larger values are boxed)
  * @param inst the source instance
- * @param type the type of the instance
+ * @return AZ_OK, or AZ_OUT_OF_MEMORY if boxing allocation fails
  */
-static inline void
-az_value_set_from_inst_by_type (AZValue *dst, void *inst, unsigned int type)
+static inline int
+az_value_set_by_type (unsigned int type, const AZImplementation **dst_impl, AZValue *dst, unsigned int dst_size, void *inst)
 {
-	az_value_set_from_inst (AZ_IMPL_FROM_TYPE(type), dst, inst);
+	return az_value_set (type ? AZ_IMPL_FROM_TYPE(type) : NULL, dst_impl, dst, dst_size, inst);
 }
 
 /**
- * @brief set value from instance, boxing if needed
- * 
- * If the value does not fit into size bytes, AZBoxedValue is created at dst.
- * It does not unbox automatically.
- * 
- * @param impl the type implemntation
+ * @brief Set a value from an instance (representation-exact, no boxing)
+ *
+ * References are held. The caller has to know that the content fits the
+ * destination.
+ *
+ * @param impl the type implementation (NULL for untyped null)
  * @param dst the destination (uninitialized)
- * @param size the size of the destination value
  * @param inst the source instance
- * @return the dst implementation (may be changed by boxing)
  */
-const AZImplementation *az_value_set_from_inst_autobox(const AZImplementation *impl, AZValue *dst, unsigned int size, void *inst);
+void az_value_set_raw (const AZImplementation *impl, AZValue *dst, void *inst);
 
 /**
- * @brief  set value from instance, boxing if needed
- * 
- * If the value does not fit into size bytes, AZBoxedValue is created at dst.
- * It does not unbox automatically.
- * 
- * @param dst the destination (uninitialized)
- * @param size the size of the destination value
- * @param inst the source instance
- * @param type the type of the instance
- * @return the dst implementation (may be changed by boxing)
- */
-static inline const AZImplementation *
-az_value_set_from_inst_autobox_by_type(AZValue *dst, unsigned int size, void *inst, unsigned int type)
-{
-	return az_value_set_from_inst_autobox(AZ_IMPL_FROM_TYPE(type), dst, size, inst);
-}
-
-/**
- * @brief dereference instance from value
- * 
- * Does not unbox automatically.
- * 
+ * @brief Get the instance of a value (representation-exact, no unboxing)
+ *
+ * For a boxed value the box itself is returned.
+ *
  * @param impl the type implementation
  * @param val the source value
  * @return pointer to the instance
  */
 static inline void *
-az_value_get_inst (const AZImplementation *impl, const AZValue *val)
+az_value_get_inst_raw (const AZImplementation *impl, const AZValue *val)
 {
 	if (impl && (AZ_IMPL_IS_BLOCK(impl))) {
 		return val->block;
@@ -341,16 +321,19 @@ az_value_get_inst (const AZImplementation *impl, const AZValue *val)
 }
 
 /**
- * @brief dereference instance from value, unboxing if needed
- * 
- * If the value is AZBoxedValue, return the actual implementation and instance inside it.
- * 
- * @param impl the type implementation
+ * @brief Get the instance handle of a value (handle formation)
+ *
+ * Unboxes boxed values (the content is an ordinary value instance); a boxed
+ * interface stays boxed - the box is the only lifecycle-safe handle and the
+ * result is typically retained. The naked interface view is produced only in
+ * controlled cases (az_boxed_interface_unbox).
+ *
+ * @param impl the type implementation (NULL for untyped null)
  * @param val the source value
- * @param inst the result instance
- * @return the actual implementation (may be changed by unboxing)
+ * @param dst_impl result: the implementation of the returned instance
+ * @return pointer to the instance
  */
-const AZImplementation *az_value_get_inst_autobox (const AZImplementation *impl, const AZValue *val, void **inst);
+void *az_value_get_inst (const AZImplementation *impl, const AZValue *val, const AZImplementation **dst_impl);
 
 /**
  * @brief creates a value from serialized data
@@ -364,20 +347,32 @@ const AZImplementation *az_value_get_inst_autobox (const AZImplementation *impl,
 int64_t az_value_deserialize (const AZImplementation *impl, AZValue *val, const uint8_t *s, uint64_t slen);
 
 /**
- * @brief compares two values for equality
- * 
- * Value equality is defined as bitwise equality of value data - i.e. equality of structs
- * or block pointers
- * 
- * @param impl the type implementation
- * @param lhs left hand value
- * @param rhs right hand value
- * @return 1 if equal, 0 if not
+ * @brief Test two values for identity
+ *
+ * Unboxes boxed values and forwards to az_instance_is_identical. The
+ * implementations have to match - different implementations are never
+ * identical. See az_instance_is_identical for the identity definition.
+ *
+ * @param lhs_impl the left value implementation
+ * @param lhs the left value
+ * @param rhs_impl the right value implementation
+ * @param rhs the right value
+ * @return 1 if identical, 0 if not
  */
-unsigned int az_value_equals (const AZImplementation *impl, const AZValue *lhs, const AZValue *rhs);
-unsigned int az_value_equals_autobox (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs);
-unsigned int az_value_equals_instance (const AZImplementation *impl, const AZValue *lhs, const void *rhs);
-unsigned int az_value_equals_instance_autobox (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const void *rhs);
+unsigned int az_value_is_identical (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const AZValue *rhs);
+/**
+ * @brief Test a value and an instance for identity
+ *
+ * Unboxes boxed values and forwards to az_instance_is_identical; the right
+ * side may be a boxed handle.
+ *
+ * @param lhs_impl the left value implementation
+ * @param lhs the left value
+ * @param rhs_impl the right instance implementation
+ * @param rhs the right instance
+ * @return 1 if identical, 0 if not
+ */
+unsigned int az_value_is_identical_to_inst (const AZImplementation *lhs_impl, const AZValue *lhs, const AZImplementation *rhs_impl, const void *rhs);
 
 /* Transfer reference instance to destination */
 /**
@@ -414,7 +409,7 @@ az_value_set_reference (AZValue *dst_val, AZReference *inst)
  * @brief creates and initializes an array of values
  * 
  * Allocates an array of values according to class alignment and element size.
- * Initializes the values according to @c az_value_init rules.
+ * Initializes the values according to @c az_value_init_raw rules.
  * The array has to be freed with arikkei_aligned_free or @c az_value_delete_array.
  *
  * @param impl the type implementation
@@ -432,24 +427,7 @@ void *az_value_new_array(const AZImplementation *impl, unsigned int length);
 void az_value_delete_array(const AZImplementation *impl, void *data, unsigned int length);
 
 /**
- * @brief convert a value to another type
- *
- * Like az_value_convert_autobox, but ignores boxing: boxed values and boxed
- * interfaces are treated as plain reference types (no unboxing at input, no
- * boxing at output).
- *
- * @param dst_impl the destination implementation (out)
- * @param dst_val the destination value (uninitialized)
- * @param src_impl the source implementation (NULL for untyped null)
- * @param src_val the source value
- * @param to_type the target type
- * @param conversion_type the maximum allowed conversion category
- * @return the conversion result (AZ_CONVERSION_EXACT/ROUNDED/CLAMPED/FAILED)
- */
-AZConversionResult az_value_convert (const AZImplementation **dst_impl, AZValue *dst_val, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type);
-
-/**
- * @brief convert a value to another type, boxing/unboxing if needed
+ * @brief Convert a value to another type, boxing/unboxing if needed
  *
  * Boxed values are treated transparently (unboxed at input). Boxed interfaces keep
  * the presented view. Nothing is converted to AZ_TYPE_BOXED_VALUE (a boxed value is
@@ -464,24 +442,36 @@ AZConversionResult az_value_convert (const AZImplementation **dst_impl, AZValue 
  * @param conversion_type the maximum allowed conversion category
  * @return the conversion result (AZ_CONVERSION_EXACT/ROUNDED/CLAMPED/FAILED)
  */
-AZConversionResult az_value_convert_autobox (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type);
+AZConversionResult az_value_convert (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type);
 
 /**
- * @brief convert a value in place (dst == src), no boxing
+ * @brief Convert a value in place (dst == src), boxing/unboxing if needed
  *
- * Like az_value_convert, but the value is converted in place.
+ * Like az_value_convert, but the value is converted in place. The result obeys
+ * the size argument (structs <= size are in plain form, bigger ones are boxed).
  */
-AZConversionResult az_value_convert_in_place (const AZImplementation **impl, AZValue *val, unsigned int to_type, AZConversionType conversion_type);
+AZConversionResult az_value_convert_in_place (const AZImplementation **impl, AZValue *val, unsigned int size, unsigned int to_type, AZConversionType conversion_type);
 
 /**
- * @brief convert a value in place (dst == src), boxing if needed
+ * @brief Get the string representation of a value
  *
- * Like az_value_convert_autobox, but the value is converted in place.
+ * Sees through boxed values/interfaces to their content (Law A).
+ *
+ * @param impl the type implementation (NULL renders as the null string)
+ * @param val the value
+ * @param d the destination buffer
+ * @param dlen the size of the destination buffer
+ * @return the length of the full string
  */
-AZConversionResult az_value_convert_in_place_autobox (const AZImplementation **impl, AZValue *val, unsigned int size, unsigned int to_type, AZConversionType conversion_type);
-
-int64_t az_value_to_string_autobox (const AZImplementation *impl, const AZValue *val, uint8_t *d, uint64_t dlen);
-uint8_t *az_value_to_string_autobox_new (const AZImplementation *impl, const AZValue *val);
+int64_t az_value_to_string (const AZImplementation *impl, const AZValue *val, uint8_t *d, uint64_t dlen);
+/**
+ * @brief Get the string representation of a value as a new allocation
+ *
+ * @param impl the type implementation
+ * @param val the value
+ * @return a newly allocated string (to be freed with free)
+ */
+uint8_t *az_value_to_string_new (const AZImplementation *impl, const AZValue *val);
 
 /**
  * @brief Invoke function interface stored in value
