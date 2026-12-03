@@ -3,7 +3,7 @@
 /*
 * A run-time type library
 *
-* Copyright (C) Lauris Kaplinski 2016
+* Copyright (C) Lauris Kaplinski 2016-2026
 */
 
 #include <stdlib.h>
@@ -19,7 +19,6 @@
 #include "array-list.h"
 
 static void array_list_class_init (AZArrayListClass *klass);
-static void array_list_init (AZArrayListClass *klass, AZArrayList *alist);
 static void array_list_finalize (AZArrayListClass *klass, AZArrayList *alist);
 
 /* AZCollection implementation */
@@ -28,6 +27,7 @@ static uint64_t array_list_get_size (const AZCollectionImplementation *coll_impl
 static unsigned int array_list_contains (const AZCollectionImplementation *collection_impl, AZCollection *collection_inst, const AZImplementation *impl, const void *inst);
 /* AZList implementation */
 static const AZImplementation *array_list_get_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, AZValue *val, unsigned int size);
+static int array_list_set_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, const AZImplementation *impl, void *inst);
 
 AZArrayListClass *AZArrayListKlass = NULL;
 
@@ -39,10 +39,10 @@ az_array_list_get_type (void)
 	if (t) return t;
 	AZ_TYPES_LOCK();
 	if (!type) {
-		az_register_type (&type, (const unsigned char *) "AZArrayList", AZ_TYPE_BLOCK, sizeof (AZArrayListClass), sizeof (AZArrayList), 0,
+		az_register_type (&type, (const unsigned char *) "AZArrayList", AZ_TYPE_BLOCK, sizeof (AZArrayListClass), sizeof (AZArrayList), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
 			1, 0,
 			(void (*) (AZClass *)) array_list_class_init,
-			(void (*) (const AZImplementation *, void *)) array_list_init,
+			NULL,
 			(void (*) (const AZImplementation *, void *)) array_list_finalize);
 		/* Registration nested inside another class construction is deferred - force it */
 		AZArrayListKlass = (AZArrayListClass *) az_type_get_class (type);
@@ -50,6 +50,77 @@ az_array_list_get_type (void)
 	t = type;
 	AZ_TYPES_UNLOCK();
 	return t;
+}
+
+static uint8_t *
+entry_ptr (const AZArrayList *alist, unsigned int idx)
+{
+	return (uint8_t *) alist->entries + (size_t) idx * alist->entry_size;
+}
+
+static const AZImplementation **
+entry_impl_ptr (const AZArrayList *alist, uint8_t *entry)
+{
+	return (const AZImplementation **) (void *) entry;
+}
+
+static AZValue *
+entry_val (const AZArrayList *alist, uint8_t *entry)
+{
+	return (AZValue *) (entry + alist->entry_offset);
+}
+
+static unsigned int
+entry_val_size (const AZArrayList *alist)
+{
+	return alist->entry_size - alist->entry_offset;
+}
+
+/* Unbox boxed values transparently (boxed interfaces stay opaque block values) */
+static const void *
+alist_unbox (const AZImplementation **impl, const void *inst)
+{
+	if (inst && (*impl == AZ_BOXED_VALUE_IMPL)) {
+		const AZBoxedValue *boxed = (const AZBoxedValue *) inst;
+		*impl = (const AZImplementation *) boxed->klass;
+		return &boxed->val;
+	}
+	return inst;
+}
+
+static void
+clear_entry (AZArrayList *alist, uint8_t *entry)
+{
+	az_value_clear (*entry_impl_ptr (alist, entry), entry_val (alist, entry));
+}
+
+/* Write into an unused or moved-from slot (no clear - the slot is stale bytes
+ * after memmove and uninitialized garbage after growth) */
+static int
+set_entry (AZArrayList *alist, unsigned int idx, const AZImplementation *el_impl, void *el_inst)
+{
+	uint8_t *entry = entry_ptr (alist, idx);
+	return az_value_set (el_impl, entry_impl_ptr (alist, entry), entry_val (alist, entry), entry_val_size (alist), el_inst);
+}
+
+/* Replace a live element (clears the old value first) */
+static int
+replace_entry (AZArrayList *alist, unsigned int idx, const AZImplementation *el_impl, void *el_inst)
+{
+	uint8_t *entry = entry_ptr (alist, idx);
+	az_value_clear (*entry_impl_ptr (alist, entry), entry_val (alist, entry));
+	return set_entry (alist, idx, el_impl, el_inst);
+}
+
+static int
+grow_entries (AZArrayList *alist)
+{
+	unsigned int new_allocated = alist->allocated_size ? alist->allocated_size << 1 : AZArrayListKlass->default_size;
+	void *nentries = realloc (alist->entries, (size_t) new_allocated * alist->entry_size);
+	if (!nentries) return AZ_OUT_OF_MEMORY;
+	alist->entries = nentries;
+	alist->allocated_size = new_allocated;
+	return AZ_OK;
 }
 
 static void
@@ -60,34 +131,59 @@ array_list_class_init (AZArrayListClass *klass)
 	klass->list_impl.collection_impl.get_size = array_list_get_size;
 	klass->list_impl.collection_impl.contains = array_list_contains;
 	klass->list_impl.get_element = array_list_get_element;
-	klass->default_size = 4;
-}
-
-static void
-array_list_init (AZArrayListClass *klass, AZArrayList *alist)
-{
-	alist->element_type = AZ_TYPE_ANY;
-	alist->size = 0;
-	alist->val_size = 8;
-	alist->data_size = 0;
-	alist->data = NULL;
+	klass->list_impl.set_element = array_list_set_element;
+	klass->default_size = 8;
 }
 
 static void
 array_list_finalize (AZArrayListClass *klass, AZArrayList *alist)
 {
 	for (unsigned int i = 0; i < alist->size; i++) {
-		AZArrayListEntry *entry = az_array_list_get_entry(alist, i);
-        az_value_clear (entry->impl, (AZValue *) entry->val);
+		clear_entry (alist, entry_ptr (alist, i));
 	}
-	if (alist->data) free (alist->data);
+	free (alist->entries);
+}
+
+int
+az_array_list_init(AZArrayList *alist, unsigned int el_type, unsigned int elem_size)
+{
+	arikkei_return_val_if_fail(alist != NULL, AZ_NULL_VALUE);
+	arikkei_return_val_if_fail(el_type, AZ_INVALID_VALUE);
+	/* The custom init frontend (the generic init takes no arguments); the
+	 * instance is discarded with the generic az_instance_finalize */
+	az_instance_init_by_type(alist, az_array_list_get_type());
+	/* Entry layout is computed here, never caller-supplied. The payload sits
+	 * at entry_offset and is 8-aligned in the compact 24-byte entry iff every
+	 * stored value needs at most 8-byte alignment. */
+	const AZClass *el_class = AZ_CLASS_FROM_TYPE(el_type);
+	unsigned int align_mask;
+	if (AZ_CLASS_IS_BLOCK(el_class)) {
+		/* The stored value is the block pointer */
+		align_mask = sizeof (void *) - 1;
+	} else if (el_class->impl.flags & AZ_FLAG_FINAL) {
+		align_mask = el_class->alignment;
+	} else {
+		/* Non-final value types: subtypes may require up to 16-byte alignment */
+		align_mask = 15;
+	}
+	unsigned int align = align_mask + 1;
+	if (align < 8) align = 8;
+	/* Element slot: sizes below 16 reserve a full 16-byte value, larger sizes
+	 * are rounded up to a multiple of 16 */
+	unsigned int elem_capacity = (elem_size < AZ_PACKED_VALUE_MAX_SIZE) ? AZ_PACKED_VALUE_MAX_SIZE : ((elem_size + 15) & ~(unsigned int) 15);
+	if (elem_capacity & (align - 1)) elem_capacity = (elem_capacity + align - 1) & ~(align - 1);
+	arikkei_return_val_if_fail(elem_capacity <= 0xfff0, AZ_INVALID_VALUE);
+	alist->elem_type = el_type;
+	alist->entry_offset = (uint16_t) align;
+	alist->entry_size = align + elem_capacity;
+	return AZ_OK;
 }
 
 static unsigned int
 array_list_get_element_type(const AZCollectionImplementation *coll_impl, AZCollection *collection_inst)
 {
 	AZArrayList *alist = (AZArrayList *) collection_inst;
-	return alist->element_type;
+	return alist->elem_type;
 }
 
 static uint64_t
@@ -102,8 +198,8 @@ array_list_contains (const AZCollectionImplementation *coll_impl, AZCollection *
 {
 	AZArrayList *alist = (AZArrayList *) collection_inst;
 	for (uint64_t i = 0; i < alist->size; i++) {
-		AZArrayListEntry *entry = az_array_list_get_entry(alist, i);
-		if (az_value_is_identical_to_inst(entry->impl, (const AZValue *) entry->val, impl, inst)) return 1;
+		uint8_t *entry = entry_ptr (alist, (unsigned int) i);
+		if (az_value_is_identical_to_inst (*entry_impl_ptr (alist, entry), entry_val (alist, entry), impl, inst)) return 1;
 	}
 	return 0;
 }
@@ -112,34 +208,25 @@ static const AZImplementation *
 array_list_get_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, AZValue *val, unsigned int size)
 {
 	AZArrayList *alist = (AZArrayList *) list_inst;
-	AZArrayListEntry *entry = az_array_list_get_entry(alist, idx);
-	if (entry->impl) {
-		{
-		const AZImplementation *result;
-		if (az_value_copy (entry->impl, &result, val, size, (const AZValue *) entry->val) != AZ_OK) return NULL;
-		return result;
-	}
-	}
-	return entry->impl;
+	uint8_t *entry = entry_ptr (alist, idx);
+	const AZImplementation *el_impl = *entry_impl_ptr (alist, entry);
+	if (!el_impl) return NULL;
+	const AZImplementation *result;
+	if (az_value_copy (el_impl, &result, val, size, entry_val (alist, entry)) != AZ_OK) return NULL;
+	return result;
 }
 
-AZArrayList *
-az_array_list_new(unsigned int el_type, unsigned int val_size)
+static int
+array_list_set_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, const AZImplementation *impl, void *inst)
 {
-	AZArrayList *alist = az_instance_new(AZ_TYPE_ARRAY_LIST);
-	alist->element_type = el_type;
-	/* Element slots are never smaller than AZValue (16 bytes) */
-	if (val_size < AZ_VALUE_MAX_SIZE) val_size = AZ_VALUE_MAX_SIZE;
-	alist->val_size = (val_size + 0x7) & 0xfffffff8;
-	return alist;
+	return az_array_list_set_element ((AZArrayList *) list_inst, idx, impl, inst);
 }
 
 void
 az_array_list_clear(AZArrayList *alist)
 {
-	for (uint64_t i = 0; i < alist->size; i++) {
-		AZArrayListEntry *entry = az_array_list_get_entry(alist, i);
-        az_value_clear (entry->impl, (AZValue *) entry->val);
+	for (unsigned int i = 0; i < alist->size; i++) {
+		clear_entry (alist, entry_ptr (alist, i));
 	}
 	alist->size = 0;
 }
@@ -147,26 +234,24 @@ az_array_list_clear(AZArrayList *alist)
 int
 az_array_list_set_element (AZArrayList *alist, unsigned int idx, const AZImplementation *impl, void *inst)
 {
-	arikkei_return_val_if_fail(!impl || az_type_is_a(AZ_IMPL_TYPE(impl), alist->element_type), AZ_INVALID_TYPE);
+	const AZImplementation *el_impl = impl;
+	void *el_inst = (void *) alist_unbox (&el_impl, inst);
+	arikkei_return_val_if_fail(!el_impl || az_type_is_a(AZ_IMPL_TYPE(el_impl), alist->elem_type), AZ_INVALID_TYPE);
 	arikkei_return_val_if_fail(idx < alist->size, AZ_INVALID_VALUE);
-	AZArrayListEntry *entry = az_array_list_get_entry(alist, idx);
-	az_value_clear(entry->impl, (AZValue *) entry->val);
-	return az_value_set(impl, &entry->impl, (AZValue *) entry->val, alist->val_size, inst);
+	return replace_entry (alist, idx, el_impl, el_inst);
 }
 
 int
 az_array_list_append(AZArrayList *alist, const AZImplementation *impl, void *inst)
 {
-	arikkei_return_val_if_fail(!impl || az_type_is_a(AZ_IMPL_TYPE(impl), alist->element_type), AZ_INVALID_TYPE);
-	if (alist->size >= alist->data_size) {
-		unsigned int new_size = (alist->data_size) ? alist->data_size << 1 : 8;
-		AZArrayListEntry *ndata = (AZArrayListEntry *) realloc(alist->data, new_size * az_array_list_entry_size(alist));
-		if (!ndata) return AZ_OUT_OF_MEMORY;
-		alist->data = ndata;
-		alist->data_size = new_size;
+	const AZImplementation *el_impl = impl;
+	void *el_inst = (void *) alist_unbox (&el_impl, inst);
+	arikkei_return_val_if_fail(!el_impl || az_type_is_a(AZ_IMPL_TYPE(el_impl), alist->elem_type), AZ_INVALID_TYPE);
+	if (alist->size >= alist->allocated_size) {
+		int result = grow_entries (alist);
+		if (result != AZ_OK) return result;
 	}
-	AZArrayListEntry *entry = az_array_list_get_entry(alist, alist->size);
-	int result = az_value_set(impl, &entry->impl, (AZValue *) entry->val, alist->val_size, inst);
+	int result = set_entry (alist, (unsigned int) alist->size, el_impl, el_inst);
 	if (result != AZ_OK) return result;
 	alist->size += 1;
 	return AZ_OK;
@@ -175,18 +260,18 @@ az_array_list_append(AZArrayList *alist, const AZImplementation *impl, void *ins
 int
 az_array_list_insert(AZArrayList *alist, unsigned int idx, const AZImplementation *impl, void *inst)
 {
-	arikkei_return_val_if_fail(!impl || az_type_is_a(AZ_IMPL_TYPE(impl), alist->element_type), AZ_INVALID_TYPE);
+	const AZImplementation *el_impl = impl;
+	void *el_inst = (void *) alist_unbox (&el_impl, inst);
+	arikkei_return_val_if_fail(!el_impl || az_type_is_a(AZ_IMPL_TYPE(el_impl), alist->elem_type), AZ_INVALID_TYPE);
 	arikkei_return_val_if_fail(idx <= alist->size, AZ_INVALID_VALUE);
-	if (alist->size >= alist->data_size) {
-		unsigned int new_size = (alist->data_size) ? alist->data_size << 1 : 8;
-		AZArrayListEntry *ndata = (AZArrayListEntry *) realloc(alist->data, new_size * az_array_list_entry_size(alist));
-		if (!ndata) return AZ_OUT_OF_MEMORY;
-		alist->data = ndata;
-		alist->data_size = new_size;
+	if (alist->size >= alist->allocated_size) {
+		int result = grow_entries (alist);
+		if (result != AZ_OK) return result;
 	}
-	AZArrayListEntry *entry = az_array_list_get_entry(alist, idx);
-	memmove((char *) entry + az_array_list_entry_size(alist), (char *) entry, (alist->size - idx) * az_array_list_entry_size(alist));
-	int result = az_value_set(impl, &entry->impl, (AZValue *) entry->val, alist->val_size, inst);
+	memmove (entry_ptr (alist, idx + 1), entry_ptr (alist, idx), (size_t) (alist->size - idx) * alist->entry_size);
+	/* The slot at idx is moved-from stale bytes now */
+	*entry_impl_ptr (alist, entry_ptr (alist, idx)) = NULL;
+	int result = set_entry (alist, idx, el_impl, el_inst);
 	if (result != AZ_OK) return result;
 	alist->size += 1;
 	return AZ_OK;
@@ -196,9 +281,10 @@ int
 az_array_list_remove(AZArrayList *alist, unsigned int idx)
 {
 	arikkei_return_val_if_fail(idx < alist->size, AZ_INVALID_VALUE);
-	AZArrayListEntry *entry = az_array_list_get_entry(alist, idx);
-	az_value_clear(entry->impl, (AZValue *) entry->val);
-	memmove((char *) entry, (char *) entry + az_array_list_entry_size(alist), (alist->size - idx - 1) * az_array_list_entry_size(alist));
+	clear_entry (alist, entry_ptr (alist, idx));
+	memmove (entry_ptr (alist, idx), entry_ptr (alist, idx + 1), (size_t) (alist->size - idx - 1) * alist->entry_size);
 	alist->size -= 1;
+	/* The vacated tail slot is stale bytes now */
+	*entry_impl_ptr (alist, entry_ptr (alist, (unsigned int) alist->size)) = NULL;
 	return AZ_OK;
 }

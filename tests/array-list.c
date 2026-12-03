@@ -43,12 +43,20 @@ verify_list(AZArrayList *alist, const unsigned int idx[], const unsigned int typ
 static void
 print_list(AZArrayList *alist, FILE *ofs)
 {
-    fprintf(stdout, "List [val_size=%d length=%" PRIu64 "]:", alist->val_size, alist->size);
+    fprintf(stdout, "List [entry_size=%d length=%" PRIu64 "]:", alist->entry_size, alist->size);
     for (unsigned int i = 0; i < alist->size; i++) {
-        AZArrayListEntry *entry = az_array_list_get_entry(alist, i);
-        fprintf (stdout, " %d", (entry->impl) ? AZ_IMPL_TYPE(entry->impl) : 0);
+        const AZImplementation *impl = az_array_list_elem_impl(alist, i);
+        fprintf (stdout, " %d", (impl) ? AZ_IMPL_TYPE(impl) : 0);
     }
     fprintf(stdout, "\n");
+}
+
+static AZArrayList *
+new_list(unsigned int el_type, unsigned int elem_size)
+{
+    AZArrayList *alist = az_instance_new(AZ_TYPE_ARRAY_LIST);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_init(alist, el_type, elem_size));
+    return alist;
 }
 
 void
@@ -63,7 +71,22 @@ test_array_list()
         AZClass *klass = az_register_type(&types[i], name, AZ_TYPE_STRUCT, sizeof(AZClass), instance_size, AZ_FLAG_FINAL, 0, 0, NULL, NULL, NULL);
         TEST_ASSERT(klass->instance_size == instance_size);
     }
-    AZArrayList *alist = az_array_list_new(AZ_TYPE_ANY, 16);
+    /* Entry layout: uint32 is final and needs at most 8-byte alignment, so the
+     * compact 24-byte entry applies (impl at 0, value at 8) */
+    {
+        AZArrayList *ulist = new_list(AZ_TYPE_UINT32, 16);
+        TEST_ASSERT_EQUAL_UINT32(8, ulist->entry_offset);
+        TEST_ASSERT_EQUAL_UINT32(24, ulist->entry_size);
+        az_array_list_delete(ulist);
+    }
+    /* Any is non-final - subtypes may need 16-byte alignment */
+    {
+        AZArrayList *alist = new_list(AZ_TYPE_ANY, 16);
+        TEST_ASSERT_EQUAL_UINT32(16, alist->entry_offset);
+        TEST_ASSERT_EQUAL_UINT32(32, alist->entry_size);
+        az_array_list_delete(alist);
+    }
+    AZArrayList *alist = new_list(AZ_TYPE_ANY, 16);
     for (unsigned int i = 0; i < 10; i++) {
         uint32_t inst = i;
         TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_append(alist, &AZUint32Klass.impl, &inst));
@@ -73,12 +96,15 @@ test_array_list()
         const AZImplementation *impl = az_list_get_element(&AZArrayListKlass->list_impl, alist, i, &val, 16);
         TEST_ASSERT(impl == &AZUint32Klass.impl);
         TEST_ASSERT(val.uint32_v == i);
+        /* Raw element accessors */
+        TEST_ASSERT(az_array_list_elem_impl(alist, i) == &AZUint32Klass.impl);
+        TEST_ASSERT(*(const uint32_t *) az_array_list_elem_inst(alist, i) == i);
     }
     uint8_t buf[256] = {0};
     /* Try lists with element size 16...64 */
     for (unsigned int s = 16; s <= 64; s = s << 1) {
-        /* Create new list with value_size s */
-        alist = az_array_list_new(AZ_TYPE_ANY, s);
+        /* Create new list with element size s */
+        alist = new_list(AZ_TYPE_ANY, s);
         /* Fill it with objects 0..9 */
         for (unsigned int i = 0; i < 10; i++) {
             memset(buf, (char) i, 256);

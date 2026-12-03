@@ -2219,4 +2219,25 @@ test_delegation (void)
     TEST_ASSERT (n_props > 0);
 
     az_instance_delete (ref_type, ref);
+
+    /* Plain blocks are embedded in place; other references are not wrapped */
+    TEST_ASSERT_EQUAL_UINT (0, az_reference_of_get_type (AZ_TYPE_STRING));
+    unsigned int alist_type = az_reference_of_get_type (AZ_TYPE_ARRAY_LIST);
+    TEST_ASSERT (alist_type != 0);
+    AZReferenceOf *alist_ref = az_reference_of_new (AZ_TYPE_ARRAY_LIST);
+    AZArrayList *alist = (AZArrayList *) az_reference_of_get_instance ((AZReferenceOfClass *) AZ_CLASS_FROM_TYPE (alist_type), alist_ref);
+    TEST_ASSERT_EQUAL_INT (AZ_OK, az_array_list_init (alist, AZ_TYPE_UINT32, 16));
+    for (uint32_t i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL_INT (AZ_OK, az_array_list_append (alist, &AZUint32Klass.impl, &i));
+    }
+    /* The list view resolves through the reference to the embedded block */
+    void *blist_inst = NULL;
+    const AZImplementation *blist_impl = az_instance_get_interface (AZ_IMPL_FROM_TYPE (alist_type), alist_ref, AZ_TYPE_LIST, &blist_inst);
+    TEST_ASSERT (blist_impl == (const AZImplementation *) &AZArrayListKlass->list_impl);
+    TEST_ASSERT (blist_inst == alist);
+    TEST_ASSERT_EQUAL_UINT64 (4, az_collection_get_size ((const AZCollectionImplementation *) blist_impl, (AZCollection *) blist_inst));
+    AZValue bval;
+    TEST_ASSERT (az_list_get_element ((const AZListImplementation *) blist_impl, blist_inst, 3, &bval, sizeof (bval)) == AZ_IMPL_FROM_TYPE (AZ_TYPE_UINT32));
+    TEST_ASSERT_EQUAL_UINT32 (3, bval.uint32_v);
+    az_instance_delete (alist_type, alist_ref);
 }

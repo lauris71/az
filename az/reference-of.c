@@ -20,6 +20,19 @@
 
 static unsigned int abstract_reference_of_type = 0;
 
+/* Composite types interned by full instance typecode (the type slot alone is not
+ * unique - e.g. signature typecodes share the head class slot) */
+typedef struct _ReferenceOfSubtype ReferenceOfSubtype;
+
+struct _ReferenceOfSubtype {
+	ReferenceOfSubtype *next;
+	unsigned int instance_type;
+	unsigned int type;
+};
+
+static unsigned int num_subtypes = 0;
+static ReferenceOfSubtype **subtypes = NULL;
+
 unsigned int
 az_abstract_reference_of_get_type (void)
 {
@@ -45,28 +58,45 @@ static int64_t reference_of_to_string (const AZImplementation* impl, void *insta
 unsigned int
 az_reference_of_get_type (unsigned int instance_type)
 {
-	static unsigned int num_subtypes = 0;
-	static unsigned int *subtypes = NULL;
-	arikkei_return_val_if_fail (AZ_TYPE_IS_VALUE(instance_type), 0);
+	/* Values and plain blocks are embedded in place; other references are not
+	 * (they carry their own refcount and lifecycle) */
+	arikkei_return_val_if_fail (!AZ_TYPE_IS_REFERENCE(instance_type), 0);
 	AZ_TYPES_LOCK();
-	if (AZ_TYPE_SLOT(instance_type) >= num_subtypes) {
-		unsigned int new_size = (AZ_TYPE_SLOT(instance_type) + 1 + 255) & 0xffffff00;
-		subtypes = realloc (subtypes, new_size * sizeof (unsigned int));
-		memset (&subtypes[num_subtypes], 0, (new_size - num_subtypes) * sizeof (unsigned int));
+	unsigned int slot = AZ_TYPE_SLOT(instance_type);
+	if (slot >= num_subtypes) {
+		unsigned int new_size = (slot + 1 + 255) & 0xffffff00;
+		ReferenceOfSubtype **nsubtypes = realloc (subtypes, new_size * sizeof (ReferenceOfSubtype *));
+		if (!nsubtypes) {
+			AZ_TYPES_UNLOCK();
+			return 0;
+		}
+		subtypes = nsubtypes;
+		memset (&subtypes[num_subtypes], 0, (new_size - num_subtypes) * sizeof (ReferenceOfSubtype *));
 		num_subtypes = new_size;
 	}
-	if (!subtypes[AZ_TYPE_SLOT(instance_type)]) {
-		/* Only value types; the instance typecode is passed as data and resolved at
-		 * class construction (sizes and name are derived there), so reserving the
+	ReferenceOfSubtype *entry = subtypes[slot];
+	while (entry && entry->instance_type != instance_type) entry = entry->next;
+	if (!entry) {
+		entry = (ReferenceOfSubtype *) malloc (sizeof (ReferenceOfSubtype));
+		if (!entry) {
+			AZ_TYPES_UNLOCK();
+			return 0;
+		}
+		entry->instance_type = instance_type;
+		entry->type = 0;
+		entry->next = subtypes[slot];
+		subtypes[slot] = entry;
+		/* The instance typecode is passed as data and resolved at class
+		 * construction (sizes and name are derived there), so reserving the
 		 * composite type does not force construction of the instance type */
-		az_register_composite_type (&subtypes[AZ_TYPE_SLOT(instance_type)], (const uint8_t *) "ReferenceOf", AZ_TYPE_ABSTRACT_REFERENCE_OF, sizeof (AZReferenceOfClass), sizeof (AZReferenceOf), AZ_FLAG_FINAL,
+		az_register_composite_type (&entry->type, (const uint8_t *) "ReferenceOf", AZ_TYPE_ABSTRACT_REFERENCE_OF, sizeof (AZReferenceOfClass), sizeof (AZReferenceOf), AZ_FLAG_FINAL,
 			0, 0,
 			(void (*) (AZClass *, void *)) reference_of_class_init,
 			(void (*) (const AZImplementation *, void *)) reference_of_instance_init,
 			(void (*) (const AZImplementation *, void *)) reference_of_instance_finalize,
 			(void *) (uintptr_t) instance_type);
 	}
-	unsigned int type = subtypes[AZ_TYPE_SLOT(instance_type)];
+	unsigned int type = entry->type;
 	AZ_TYPES_UNLOCK();
 	return type;
 }
@@ -192,6 +222,9 @@ az_reference_of_new (unsigned int inst_type)
 AZReferenceOf *
 az_reference_of_new_value (unsigned int inst_type, const AZValue *value)
 {
+	/* Bitwise copy of a value instance; block handles are pointers to
+	 * elsewhere-owned instances, so blocks are initialized in place instead */
+	arikkei_return_val_if_fail (AZ_TYPE_IS_VALUE (inst_type), NULL);
 	unsigned int type = AZ_TYPE_REFERENCE_OF (inst_type);
 	AZReferenceOf *ref = (AZReferenceOf *) az_instance_new (type);
 	memcpy (az_reference_of_get_instance ((AZReferenceOfClass *) AZ_CLASS_FROM_TYPE(type), ref), value, AZ_CLASS_FROM_TYPE(inst_type)->instance_size);

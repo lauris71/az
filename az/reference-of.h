@@ -22,10 +22,16 @@ extern "C" {
 #endif
 
 /*
- * Composite type that boxes value type in reference
+ * Composite type that embeds a value or plain block instance in a reference
  *
- * Alignment - max (reference alignment, value alignment)
- * Properly aligns value inside reference instance
+ * The contained instance lives inside the reference instance (no separate
+ * allocation) - value types are stored as their value, plain block types as
+ * their block struct. Other references are not wrapped (they carry their own
+ * refcount and lifecycle). Whether wrapping a given type is meaningful is up
+ * to the caller, as with az_instance_new.
+ *
+ * Alignment - max (reference alignment, contained instance alignment)
+ * Properly aligns the instance inside the reference instance
  */
 
 struct _AZReferenceOf {
@@ -41,6 +47,13 @@ unsigned int az_abstract_reference_of_get_type (void);
 unsigned int az_reference_of_get_type (unsigned int instance_type);
 
 AZReferenceOf *az_reference_of_new (unsigned int inst_type);
+/**
+ * @brief Create a reference with the value copied bitwise into it
+ *
+ * Value types only (the value is the instance). Contained references are not
+ * held - the copy is bitwise. For blocks use az_reference_of_new and initialize
+ * the instance from az_reference_of_get_instance.
+ */
 AZReferenceOf *az_reference_of_new_value (unsigned int inst_type, const AZValue *value);
 
 ARIKKEI_INLINE unsigned int
@@ -57,7 +70,7 @@ az_reference_of_get_instance (AZReferenceOfClass *ref_klass, AZReferenceOf *ref)
 {
 	AZClass *inst_class = az_type_get_class (ref_klass->instance_type);
 	unsigned int pos = ((unsigned int) sizeof (AZReferenceOf) + inst_class->alignment) & ~inst_class->alignment;
-	return (AZValue *) ((char *) (ref) + pos);
+	return (void *) ((char *) (ref) + pos);
 }
 
 #ifdef __cplusplus
