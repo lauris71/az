@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <arikkei/arikkei-dict.h>
 #include <az/az.h>
 #include <az/base.h>
 #include <az/value.h>
@@ -14,21 +15,30 @@
 #include <az/collections/hash-set.h>
 
 #include "unity/unity.h"
+#include "test-types.h"
 
 #define NUM_ENTRIES 10000
 
-static uint32_t
-int32_hash(const AZHashSetImplementation *impl, const void *elem)
+static uint64_t
+any_hash(const AZImplementation *el_impl, const void *el_inst, uint64_t seed)
 {
-    uint32_t x = *((const uint32_t *) elem);
-    x = ((x >> 16) ^ x) * 0x45d9f3b;
-    x = ((x >> 16) ^ x) * 0x45d9f3b;
-    x = (x >> 16) ^ x;
-    return x;
+    return az_instance_hash(el_impl, el_inst, seed);
 }
 
 static unsigned int
-int32_equal(const AZHashSetImplementation *impl, const void *lhs, const void *rhs)
+any_equal(const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs)
+{
+    return az_instance_is_identical(lhs_impl, lhs, rhs_impl, rhs);
+}
+
+static uint64_t
+int32_hash(const AZImplementation *el_impl, const void *el_inst, uint64_t seed)
+{
+    return arikkei_int32_hash(el_inst, seed);
+}
+
+static unsigned int
+int32_equal(const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs)
 {
     return *((const uint32_t *) lhs) == *((const uint32_t *) rhs);
 }
@@ -40,121 +50,112 @@ align16(unsigned int v)
 }
 
 static void
-hash_set_impl_setup(AZHashSetImplementation *impl, unsigned int root_size)
+hash_set_init(AZHashSet *hset)
 {
-    unsigned int elem_size = 4;
-    unsigned int elem_offset = 8;
-    unsigned int entry_size = align16(elem_offset + elem_size);
-
-    az_implementation_init_by_type((AZImplementation *) impl, AZ_TYPE_HASH_SET);
-    impl->elem_impl = &AZInt32Klass.impl;
-    impl->root_size = root_size;
-    impl->entry_size = entry_size;
-    impl->elem_offset = elem_offset;
-    impl->elem_size = elem_size;
-    impl->hash = int32_hash;
-    impl->equal = int32_equal;
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_init(hset, int32_hash, int32_equal, AZ_TYPE_INT32, 31, 1234567890, 0));
 }
 
 static unsigned int
-remove_odd_elem(const void *elem, void *data)
+remove_odd_elem(const AZImplementation *el_impl, const void *elem, void *data)
 {
     return *((const int32_t *) elem) & 1;
 }
 
 static void
-test_insert_remove(const AZHashSetImplementation *impl, int32_t *elems, unsigned int n_entries)
+test_insert_remove(int32_t *elems, unsigned int n_entries)
 {
     AZHashSet hset;
-    az_instance_init((const AZImplementation *) impl, &hset);
+    hash_set_init(&hset);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_set_insert(impl, &hset, &elems[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries, hset.size);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        TEST_ASSERT(az_hash_set_contains(impl, &hset, &elems[i]));
+        TEST_ASSERT(az_hash_set_contains(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
     for (unsigned int i = 0; i < n_entries; i += 2) {
-        TEST_ASSERT(az_hash_set_remove(impl, &hset, &elems[i]));
-        TEST_ASSERT(!az_hash_set_contains(impl, &hset, &elems[i]));
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_remove(&hset, &AZInt32Klass.impl, &elems[i]));
+        TEST_ASSERT(!az_hash_set_contains(&hset, &AZInt32Klass.impl, &elems[i]));
+        TEST_ASSERT_EQUAL_INT(AZ_NOT_FOUND, az_hash_set_remove(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries / 2, hset.size);
 
     for (unsigned int i = 1; i < n_entries; i += 2) {
-        TEST_ASSERT(az_hash_set_contains(impl, &hset, &elems[i]));
-        TEST_ASSERT(az_hash_set_remove(impl, &hset, &elems[i]));
-        TEST_ASSERT(!az_hash_set_contains(impl, &hset, &elems[i]));
+        TEST_ASSERT(az_hash_set_contains(&hset, &AZInt32Klass.impl, &elems[i]));
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_remove(&hset, &AZInt32Klass.impl, &elems[i]));
+        TEST_ASSERT(!az_hash_set_contains(&hset, &AZInt32Klass.impl, &elems[i]));
+        TEST_ASSERT_EQUAL_INT(AZ_NOT_FOUND, az_hash_set_remove(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(0, hset.size);
 
-    az_instance_finalize((const AZImplementation *) impl, &hset);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset);
 }
 
 static void
-test_insert_duplicate(const AZHashSetImplementation *impl, int32_t *elems, unsigned int n_entries)
+test_insert_duplicate(int32_t *elems, unsigned int n_entries)
 {
     AZHashSet hset;
-    az_instance_init((const AZImplementation *) impl, &hset);
+    hash_set_init(&hset);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_set_insert(impl, &hset, &elems[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries, hset.size);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_set_insert(impl, &hset, &elems[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries, hset.size);
 
-    az_instance_finalize((const AZImplementation *) impl, &hset);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset);
 }
 
 static void
-test_insert_remove_all(const AZHashSetImplementation *impl, int32_t *elems, unsigned int n_entries)
+test_insert_remove_all(int32_t *elems, unsigned int n_entries)
 {
     AZHashSet hset;
-    az_instance_init((const AZImplementation *) impl, &hset);
+    hash_set_init(&hset);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_set_insert(impl, &hset, &elems[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries, hset.size);
 
-    unsigned int n_removed = az_hash_set_remove_all(impl, &hset, remove_odd_elem, NULL);
+    int n_removed = az_hash_set_remove_all(&hset, remove_odd_elem, NULL);
     TEST_ASSERT_TRUE(n_removed > 0);
     TEST_ASSERT_EQUAL_UINT(n_entries - n_removed, hset.size);
 
     for (unsigned int i = 0; i < n_entries; i++) {
         if (elems[i] & 1) {
-            TEST_ASSERT(!az_hash_set_contains(impl, &hset, &elems[i]));
+            TEST_ASSERT(!az_hash_set_contains(&hset, &AZInt32Klass.impl, &elems[i]));
         } else {
-            TEST_ASSERT(az_hash_set_contains(impl, &hset, &elems[i]));
+            TEST_ASSERT(az_hash_set_contains(&hset, &AZInt32Klass.impl, &elems[i]));
         }
     }
 
-    az_hash_set_clear(impl, &hset);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_clear(&hset));
     TEST_ASSERT_EQUAL_UINT(0, hset.size);
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
-        TEST_ASSERT(!az_hash_set_contains(impl, &hset, &elems[i]));
+        TEST_ASSERT(!az_hash_set_contains(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
-    az_instance_finalize((const AZImplementation *) impl, &hset);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset);
 }
 
 typedef struct { unsigned int count; unsigned int stop_at; } ForallCtx;
 
 static int
-count_elems (const void *elem, void *data)
+count_elems (const AZImplementation *el_impl, const void *elem, void *data)
 {
     ForallCtx *ctx = (ForallCtx *) data;
     ctx->count += 1;
@@ -163,47 +164,50 @@ count_elems (const void *elem, void *data)
 }
 
 static int
-fail_elems (const void *elem, void *data)
+fail_elems (const AZImplementation *el_impl, const void *elem, void *data)
 {
     ((ForallCtx *) data)->count += 1;
     return AZ_NOT_FOUND;
 }
 
 static void
-test_forall(const AZHashSetImplementation *impl, int32_t *elems, unsigned int n_entries)
+test_forall(int32_t *elems, unsigned int n_entries)
 {
     AZHashSet hset;
-    az_instance_init((const AZImplementation *) impl, &hset);
+    hash_set_init(&hset);
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_set_insert(impl, &hset, &elems[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &elems[i]));
     }
     /* Full iteration returns AZ_OK */
     ForallCtx ctx = { 0, 0 };
-    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_forall(impl, &hset, count_elems, &ctx));
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_forall(&hset, count_elems, &ctx));
     TEST_ASSERT_EQUAL_UINT(n_entries, ctx.count);
     /* Early stop echoes the token */
     ctx.count = 0;
     ctx.stop_at = 3;
-    TEST_ASSERT_EQUAL_INT(AZ_ITERATION_STOP, az_hash_set_forall(impl, &hset, count_elems, &ctx));
+    TEST_ASSERT_EQUAL_INT(AZ_ITERATION_STOP, az_hash_set_forall(&hset, count_elems, &ctx));
     TEST_ASSERT_EQUAL_UINT(3, ctx.count);
     /* Errors are propagated */
     ctx.count = 0;
-    TEST_ASSERT_EQUAL_INT(AZ_NOT_FOUND, az_hash_set_forall(impl, &hset, fail_elems, &ctx));
+    TEST_ASSERT_EQUAL_INT(AZ_NOT_FOUND, az_hash_set_forall(&hset, fail_elems, &ctx));
     TEST_ASSERT_EQUAL_UINT(1, ctx.count);
-    az_instance_finalize((const AZImplementation *) impl, &hset);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset);
 }
 
 static void
-test_iterator(const AZHashSetImplementation *impl, int32_t *elems, unsigned int n_entries)
+test_iterator(int32_t *elems, unsigned int n_entries)
 {
     AZHashSet hset;
-    az_instance_init((const AZImplementation *) impl, &hset);
+    hash_set_init(&hset);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_set_insert(impl, &hset, &elems[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
-    const AZCollectionImplementation *coll = &impl->set_impl.collection_impl;
+    void *hset_inst;
+    const AZCollectionImplementation *coll = (const AZCollectionImplementation *) az_instance_get_interface(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset, AZ_TYPE_COLLECTION, &hset_inst);
+    TEST_ASSERT_NOT_NULL(coll);
+    TEST_ASSERT_EQUAL_PTR(&hset, hset_inst);
 
     unsigned int count = 0;
     AZValue iter;
@@ -213,7 +217,7 @@ test_iterator(const AZHashSetImplementation *impl, int32_t *elems, unsigned int 
         const AZImplementation *elem_impl = az_collection_get_element(coll, (AZCollection *) &hset, &iter, &val, sizeof(AZValue));
         TEST_ASSERT_NOT_NULL(elem_impl);
 
-        TEST_ASSERT(az_hash_set_contains(impl, &hset, &val.int32_v));
+        TEST_ASSERT(az_hash_set_contains(&hset, &AZInt32Klass.impl, &val.int32_v));
 
         count++;
         iter_impl = az_collection_iterator_next(coll, (AZCollection *) &hset, &iter);
@@ -221,42 +225,95 @@ test_iterator(const AZHashSetImplementation *impl, int32_t *elems, unsigned int 
 
     TEST_ASSERT_EQUAL_UINT(n_entries, count);
 
-    az_hash_set_clear(impl, &hset);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_clear(&hset));
     TEST_ASSERT_EQUAL_UINT(0, hset.size);
 
     iter_impl = az_collection_get_iterator(coll, (AZCollection *) &hset, &iter);
     TEST_ASSERT_NULL(iter_impl);
 
-    az_instance_finalize((const AZImplementation *) impl, &hset);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset);
 }
 
 static void
-test_collection_interface(const AZHashSetImplementation *impl, int32_t *elems, unsigned int n_entries)
+test_collection_interface(int32_t *elems, unsigned int n_entries)
 {
     AZHashSet hset;
-    az_instance_init((const AZImplementation *) impl, &hset);
+    hash_set_init(&hset);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_set_insert(impl, &hset, &elems[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &elems[i]));
     }
 
-    const AZCollectionImplementation *coll = &impl->set_impl.collection_impl;
+    void *hset_inst;
+    const AZCollectionImplementation *coll = (const AZCollectionImplementation *) az_instance_get_interface(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset, AZ_TYPE_COLLECTION, &hset_inst);
+    TEST_ASSERT_NOT_NULL(coll);
+    TEST_ASSERT_EQUAL_PTR(&hset, hset_inst);
 
     TEST_ASSERT_EQUAL_UINT(AZ_TYPE_INT32, az_collection_get_element_type(coll, (AZCollection *) &hset));
     TEST_ASSERT_EQUAL_UINT(n_entries, az_collection_get_size(coll, (AZCollection *) &hset));
     TEST_ASSERT(az_collection_contains(coll, (AZCollection *) &hset, &AZInt32Klass.impl, &elems[0]));
     TEST_ASSERT(!az_collection_contains(coll, (AZCollection *) &hset, &AZInt32Klass.impl, &(int32_t){-999999}));
 
-    az_instance_finalize((const AZImplementation *) impl, &hset);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset);
+}
+
+static void
+test_mixed_objects(void)
+{
+    enum { N_OBJS = 50 };
+    AZHashSet hset;
+    /* Default hash/equal over mixed value and reference elements */
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_init(&hset, NULL, NULL, AZ_TYPE_ANY, 17, 1234567890, 0));
+
+    int32_t vals[N_OBJS];
+    TestObject *objs[N_OBJS];
+
+    /* Mix plain values and reference objects into one set */
+    for (unsigned int i = 0; i < N_OBJS; i++) {
+        vals[i] = (int32_t) i;
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, &AZInt32Klass.impl, &vals[i]));
+        objs[i] = test_object_new(i);
+        TEST_ASSERT_NOT_NULL(objs[i]);
+        TEST_ASSERT_EQUAL_UINT(1, objs[i]->object.reference.refcount);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, AZ_IMPL_FROM_TYPE(TEST_TYPE_OBJECT), objs[i]));
+        /* The set holds its own reference */
+        TEST_ASSERT_EQUAL_UINT(2, objs[i]->object.reference.refcount);
+    }
+    TEST_ASSERT_EQUAL_UINT(2 * N_OBJS, hset.size);
+
+    /* contains sees both kinds */
+    for (unsigned int i = 0; i < N_OBJS; i++) {
+        TEST_ASSERT_TRUE(az_hash_set_contains(&hset, &AZInt32Klass.impl, &vals[i]));
+        TEST_ASSERT_TRUE(az_hash_set_contains(&hset, AZ_IMPL_FROM_TYPE(TEST_TYPE_OBJECT), objs[i]));
+    }
+
+    /* remove releases the set's reference of the removed object */
+    for (unsigned int i = 0; i < N_OBJS; i += 2) {
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_remove(&hset, AZ_IMPL_FROM_TYPE(TEST_TYPE_OBJECT), objs[i]));
+        TEST_ASSERT_FALSE(az_hash_set_contains(&hset, AZ_IMPL_FROM_TYPE(TEST_TYPE_OBJECT), objs[i]));
+        TEST_ASSERT_EQUAL_UINT(1, objs[i]->object.reference.refcount);
+    }
+    TEST_ASSERT_EQUAL_UINT(N_OBJS + N_OBJS / 2, hset.size);
+
+    /* clear releases the set's references of all remaining objects */
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_clear(&hset));
+    TEST_ASSERT_EQUAL_UINT(0, hset.size);
+    for (unsigned int i = 1; i < N_OBJS; i += 2) {
+        TEST_ASSERT_FALSE(az_hash_set_contains(&hset, AZ_IMPL_FROM_TYPE(TEST_TYPE_OBJECT), objs[i]));
+        TEST_ASSERT_EQUAL_UINT(1, objs[i]->object.reference.refcount);
+    }
+
+    /* Drop our own references */
+    for (unsigned int i = 0; i < N_OBJS; i++) {
+        az_object_unref(&objs[i]->object);
+    }
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_SET), &hset);
 }
 
 void
 test_hash_set(void)
 {
     az_init();
-
-    AZHashSetImplementation impl = {};
-    hash_set_impl_setup(&impl, 31);
 
     int32_t elems[NUM_ENTRIES];
 
@@ -265,10 +322,64 @@ test_hash_set(void)
         elems[i] = (int32_t) i;
     }
 
-    test_insert_remove(&impl, elems, NUM_ENTRIES);
-    test_insert_duplicate(&impl, elems, NUM_ENTRIES);
-    test_insert_remove_all(&impl, elems, NUM_ENTRIES);
-    test_forall(&impl, elems, NUM_ENTRIES);
-    test_iterator(&impl, elems, NUM_ENTRIES);
-    test_collection_interface(&impl, elems, NUM_ENTRIES);
+    test_insert_remove(elems, NUM_ENTRIES);
+    test_insert_duplicate(elems, NUM_ENTRIES);
+    test_insert_remove_all(elems, NUM_ENTRIES);
+    test_forall(elems, NUM_ENTRIES);
+    test_iterator(elems, NUM_ENTRIES);
+    test_collection_interface(elems, NUM_ENTRIES);
+    test_mixed_objects();
+
+    AZHashSet hset;
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_init(&hset, any_hash, any_equal, AZ_TYPE_ANY, 31, 1234567890, 0));
+
+    static AZPackedValue vals[1000] = {0};
+
+    for (unsigned int i = 0; i < 1000; i++) {
+        /* Create random struct */
+        uint8_t b[256];
+        unsigned int size = 1u << (rand() & 7);
+        unsigned int type = TEST_TYPE_STRUCT(size);
+        az_instance_init_by_type(b, type);
+        while (az_hash_set_contains(&hset, AZ_IMPL_FROM_TYPE(type), b)) {
+            size = 1u << (rand() & 7);
+            type = TEST_TYPE_STRUCT(size);
+            az_instance_init_by_type(b, type);
+        }
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_packed_value_set(&vals[i], AZ_IMPL_FROM_TYPE(type), b));
+
+        /* Pass the packed handle as-is: boxed values are unboxed by the API */
+        const AZImplementation *impl = vals[i].impl;
+        void *inst = az_value_get_inst_raw(vals[i].impl, &vals[i].v);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, impl, inst));
+        TEST_ASSERT_EQUAL_UINT32(1, az_hash_set_contains(&hset, impl, inst));
+    }
+    TEST_ASSERT_EQUAL_UINT(1000, hset.size);
+    for (unsigned int i = 500; i < 1000; i += 1) {
+        /* Pass the packed handle as-is: boxed values are unboxed by the API */
+        const AZImplementation *impl = vals[i].impl;
+        void *inst = az_value_get_inst_raw(vals[i].impl, &vals[i].v);
+        TEST_ASSERT_EQUAL_UINT32(1, az_hash_set_contains(&hset, impl, inst));
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_remove(&hset, impl, inst));
+        TEST_ASSERT_EQUAL_UINT32(0, az_hash_set_contains(&hset, impl, inst));
+    }
+    TEST_ASSERT_EQUAL_UINT(500, hset.size);
+    for (unsigned int i = 500; i < 1000; i += 1) {
+        /* Pass the packed handle as-is: boxed values are unboxed by the API */
+        const AZImplementation *impl = vals[i].impl;
+        void *inst = az_value_get_inst_raw(vals[i].impl, &vals[i].v);
+        TEST_ASSERT_EQUAL_UINT32(0, az_hash_set_contains(&hset, impl, inst));
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_insert(&hset, impl, inst));
+        TEST_ASSERT_EQUAL_UINT32(1, az_hash_set_contains(&hset, impl, inst));
+    }
+    TEST_ASSERT_EQUAL_UINT(1000, hset.size);
+    for (unsigned int i = 0; i < 1000; i += 1) {
+        /* Pass the packed handle as-is: boxed values are unboxed by the API */
+        const AZImplementation *impl = vals[i].impl;
+        void *inst = az_value_get_inst_raw(vals[i].impl, &vals[i].v);
+        TEST_ASSERT_EQUAL_UINT32(1, az_hash_set_contains(&hset, impl, inst));
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_set_remove(&hset, impl, inst));
+        TEST_ASSERT_EQUAL_UINT32(0, az_hash_set_contains(&hset, impl, inst));
+    }
+    TEST_ASSERT_EQUAL_UINT(0, hset.size);
 }

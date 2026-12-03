@@ -165,6 +165,14 @@ extern _Atomic(AZSigTable *) az_sig_table;
  * computed at interning). Chain steps are canonical typecodes and compare with ==.
  */
 uint32_t az_type_get_parent_type (unsigned int type);
+/**
+ * @brief Get the head typecode of a type
+ *
+ * A plain typecode is its own head; a signature typecode answers with the plain
+ * typecode of its head (the entry's head_type, written at interning). This is
+ * the phase-2 jump of the is_a closure walk (types.c).
+ */
+uint32_t az_type_get_head_type (unsigned int type);
 
 /* Slow path: locked lookup, constructs the class on demand */
 AZClass *az_type_get_class (unsigned int type);
@@ -255,10 +263,13 @@ az_class_from_type (unsigned int type)
 	 * AZ_TYPES_UNLOCK();
 	 * return t;
 	 *
-	 * Under AZ_GLOBALS_STATIC reading the class itself is also lock-free: the acquire
-	 * load in the AZ_CLASS_FROM_TYPE fast path synchronizes with the release store of
-	 * the slot. Under AZ_GLOBALS_MULTI_THREAD all class access goes through the locked
-	 * az_type_get_class.
+	 * Class reads are lock-free on the fast path in all configurations: the acquire
+	 * load in the AZ_CLASS_FROM_TYPE/az_class_from_type fast path synchronizes with
+	 * the release store at publish and orders the write-before-publish chain fields
+	 * (parent_type/head_type). The locked az_type_get_class is the authoritative
+	 * slow path - it forces lazy construction and re-reads under the current table
+	 * snapshot, so a stale fast-path negative only costs a lock round-trip. The
+	 * signature table follows the same snapshot discipline (see signature.c).
 	 *
 	 * For types with dynamically-grown subtype arrays (e.g. az_reference_of_get_type),
 	 * the fast-path is not safe because the array itself may be reallocated; these must

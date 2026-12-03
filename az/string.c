@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <arikkei/hash.h>
+
 #include <az/class.h>
 #include <az/private.h>
 #include <az/serialization.h>
@@ -53,42 +55,29 @@ struct _AZStringLookup {
 	const uint8_t *str;
 };
 
-uint32_t
-hash_len_str (uint32_t len, const uint8_t *str)
+#define STR_SEED 987654321
+
+uint64_t
+hash_len_str(uint32_t len, const uint8_t *str, uint64_t seed)
 {
-	/* FNV 1a */
-	const uint8_t *p = (const uint8_t *) &len;
-	uint32_t hval = 2166136261;
-	for (unsigned int i = 0; i < 4; i++) {
-		hval = (hval ^ p[i]) * 16777619;
+	uint64_t len_hash = arikkei_hash_u64(len, seed);
+	if (len < 48) {
+		/* Short string, return single hash over length + string */
+		uint64_t c_hash = arikkei_memory_hash(str, len, seed);
+		uint64_t h = arikkei_hash_mix(len_hash, c_hash);
+		return h;
 	}
-	if (len <= 48) {
-		p = str;
-		for (unsigned int i = 0; i < len; i++) {
-			hval = (hval ^ p[i]) * 16777619;
-		}
-	} else {
-		p = str;
-		for (unsigned int i = 0; i < 16; i++) {
-			hval = (hval ^ p[i]) * 16777619;
-		}
-		p = str + len / 2;
-		for (unsigned int i = 0; i < 16; i++) {
-			hval = (hval ^ p[i]) * 16777619;
-		}
-		p = str + len - 16;
-		for (unsigned int i = 0; i < 16; i++) {
-			hval = (hval ^ p[i]) * 16777619;
-		}
-	}
-	return hval;
+	uint64_t h1 = arikkei_memory_hash(str, 16, seed);
+	uint64_t h2 = arikkei_memory_hash(str + len / 2 - 8, 16, seed);
+	uint64_t h3 = arikkei_memory_hash(str + len - 16, 16, seed);
+	return arikkei_hash_mix(len_hash, arikkei_hash_mix(h1, arikkei_hash_mix(h2, h3)));
 }
 
-static unsigned int
-string_hash (const void *data)
+static uint64_t
+string_hash(const void *key_ptr, uint64_t seed)
 {
-	AZString *str = *((AZString **) data);
-	return hash_len_str(str->length, str->str);
+	AZString *str = *((AZString **) key_ptr);
+	return hash_len_str(str->length, str->str, seed);
 }
 
 static unsigned int
@@ -100,11 +89,11 @@ string_equal (const void *l, const void *r)
 	return !strcmp ((const char *) lhs->str, (const char *) rhs->str);
 }
 
-static unsigned int
+static uint64_t
 string_data_hash (const void *data)
 {
 	AZStringLookup *lookup = (AZStringLookup *) data;
-	return hash_len_str(lookup->len, lookup->str);
+	return hash_len_str(lookup->len, lookup->str, STR_SEED);
 }
 
 static unsigned int
@@ -177,7 +166,7 @@ static void
 string_uncollate (AZString *str)
 {
 	AZString **ptr = (AZString **) arikkei_dict_lookup (&AZStringKlass.chr2str, &str);
-	if (ptr && (*ptr == str)) arikkei_dict_remove_pval (&AZStringKlass.chr2str, str);
+	if (ptr && (*ptr == str)) arikkei_dict_remove(&AZStringKlass.chr2str, &str);
 }
 
 /*
@@ -239,6 +228,7 @@ az_init_string_class (void)
 #endif
 	az_class_new_with_value(&AZStringKlass.reference_class.klass);
 	arikkei_dict_setup_full (&AZStringKlass.chr2str, 701, string_hash, string_equal);
+	AZStringKlass.chr2str.seed = STR_SEED;
 }
 
 AZString *
@@ -268,7 +258,7 @@ az_string_new_length (const uint8_t *str, unsigned int length)
 		az_string_unref (astr);
 		return found;
 	}
-	arikkei_dict_insert_pval (&AZStringKlass.chr2str, astr, astr);
+	arikkei_dict_insert(&AZStringKlass.chr2str, &astr, &astr);
 	AZ_STRING_UNLOCK();
 	return astr;
 }
@@ -317,7 +307,7 @@ az_string_concat (AZString *lhs, AZString *rhs)
 		az_string_unref (built);
 		return astr;
 	}
-	arikkei_dict_insert_pval (&AZStringKlass.chr2str, built, built);
+	arikkei_dict_insert(&AZStringKlass.chr2str, &built, &built);
 	AZ_STRING_UNLOCK();
 	return built;
 }

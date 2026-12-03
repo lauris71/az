@@ -61,6 +61,8 @@ void test_hash_map(void);
 void test_hash_set(void);
 void test_call_native();
 void test_signature();
+void test_lattice();
+void test_hash();
 void test_io(void);
 void test_interface();
 
@@ -95,6 +97,10 @@ main(int argc, const char *argv[])
             RUN_TEST(test_call_native);
         } else if (!strcmp(argv[i], "signature")) {
             RUN_TEST(test_signature);
+        } else if (!strcmp(argv[i], "lattice")) {
+            RUN_TEST(test_lattice);
+        } else if (!strcmp(argv[i], "hash")) {
+            RUN_TEST(test_hash);
         } else if (!strcmp(argv[i], "object-list")) {
             RUN_TEST(test_object_list);
         } else if (!strcmp(argv[i], "masked-field")) {
@@ -794,7 +800,7 @@ test_to_string()
     unsigned int impl_len = AZImplKlass.to_string(&AZImplKlass.impl, &AZUint32Klass.impl, any_buf, sizeof(any_buf));
     TEST_ASSERT_EQUAL_UINT(impl_len, AZImplKlass.to_string(&AZImplKlass.impl, &AZUint32Klass.impl, NULL, 128));
     AZPackedValue pv = {0};
-    az_packed_value_set_from_type(&pv, AZ_TYPE_UINT32, &u32);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_packed_value_set_from_type(&pv, AZ_TYPE_UINT32, &u32));
     AZClass *pv_klass = AZ_CLASS_FROM_TYPE(AZ_TYPE_PACKED_VALUE);
     unsigned int pv_len = pv_klass->to_string(&pv_klass->impl, &pv, any_buf, sizeof(any_buf));
     TEST_ASSERT_EQUAL_UINT(pv_len, pv_klass->to_string(&pv_klass->impl, &pv, NULL, 128));

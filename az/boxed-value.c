@@ -6,7 +6,7 @@
 * Copyright (C) Lauris Kaplinski 2025
 */
 
-#define DEBUG_BOXED_VALUE
+#define noDEBUG_BOXED_VALUE
 
 #include <arikkei/arikkei-strlib.h>
 

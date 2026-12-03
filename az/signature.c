@@ -32,12 +32,14 @@ static mtx_t dict_mutex;
 #define AZ_SIGNATURE_UNLOCK()
 #endif
 
-static unsigned int
-sig_hash (const void *key)
+#define SIG_SEED 1234567890
+
+static uint64_t
+sig_hash (const void *key_ptr, uint64_t seed)
 {
-    AZFunctionSignature *sig = *((AZFunctionSignature **) key);
+    AZFunctionSignature *sig = *((AZFunctionSignature **) key_ptr);
     unsigned int size = AZ_SIGNATURE_SIZE(sig) - 4;
-    return arikkei_memory_hash (&sig->head_type, size);
+    return arikkei_memory_hash(&sig->head_type, size, seed);
 }
 
 static unsigned int
@@ -57,6 +59,7 @@ sig_copy_value (void *dst, const void *src)
 }
 
 static ArikkeiDict sig_dict = {
+	.seed = SIG_SEED,
     .key_offset = 8,
     .key_size = 8,
     .val_offset = 8,
@@ -144,12 +147,17 @@ az_init_signature_class (void)
  * The signature table: typecode slot -> interned node + chain data.
  * Single-allocation snapshots (see types.h); growth installs a new table under
  * the interning lock and abandons (or frees, single-threaded) the old one.
+ *
+ * The static initial table is the wrapper itself: its inline array is sized to
+ * the real capacity (slots[1] would make reads at idx > 0 formally undefined
+ * and lets aggressive compilers fold bounds away).
  */
+#define AZ_SIG_INITIAL_SIZE 64
 static struct {
 	uint32_t n_allocated;
 	uint32_t _reserved;
-	AZSigTableEntry slots[1];
-} az_sig_static_table = { 0, 0 };
+	AZSigTableEntry slots[AZ_SIG_INITIAL_SIZE];
+} az_sig_static_table = { AZ_SIG_INITIAL_SIZE, 0 };
 #define AZ_SIG_INITIAL_TABLE ((AZSigTable *) &az_sig_static_table)
 
 _Atomic(AZSigTable *) az_sig_table = AZ_SIG_INITIAL_TABLE;
@@ -168,10 +176,10 @@ static void
 sig_table_grow (void)
 {
 	AZSigTable *tbl = atomic_load_explicit (&az_sig_table, memory_order_relaxed);
-	unsigned int new_allocated = tbl->n_allocated ? tbl->n_allocated * 2 : 64;
+	unsigned int new_allocated = tbl->n_allocated * 2;
 	AZSigTable *new_tbl = (AZSigTable *) calloc (1, sizeof (AZSigTable) + new_allocated * sizeof (AZSigTableEntry));
 	new_tbl->n_allocated = new_allocated;
-	if (tbl->n_allocated) memcpy (new_tbl->slots, tbl->slots, tbl->n_allocated * sizeof (AZSigTableEntry));
+	memcpy (new_tbl->slots, tbl->slots, tbl->n_allocated * sizeof (AZSigTableEntry));
 	/* Release: an acquire reader either sees the old snapshot or the new table */
 	atomic_store_explicit (&az_sig_table, new_tbl, memory_order_release);
 	if (tbl != AZ_SIG_INITIAL_TABLE) {
@@ -188,9 +196,9 @@ sig_table_grow (void)
 
 /* The parameterized parent of a signature, resolved before interning (recursion
  * must happen outside the interning lock). Non-generic heads answer with the raw
- * parent; generic heads resolve the mapped parent through the class's param map
- * (the erasure property - head(mapped) == raw parent - holds by construction,
- * since the mapping only fills the parent entry's parameters). */
+ * parent; generic heads resolve the mapped parent through the class's param map.
+ * The erasure property - head(mapped_parent) == raw parent - is what keeps the
+ * is_a closure walk (types.c) fork-free, so it is asserted here. */
 static uint32_t
 signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t *params)
 {
@@ -203,7 +211,11 @@ signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t 
 		for (unsigned int i = 0; i < generics->parent_map_len; i++) {
 			pparams[i] = params[generics->parent_param_map[i]];
 		}
-		return az_signature_get_type (AZ_CLASS_TYPE (pklass), generics->parent_map_len, pparams, 0);
+		uint32_t parent_type = az_signature_get_type (AZ_CLASS_TYPE (pklass), generics->parent_map_len, pparams, 0);
+#ifdef AZ_SAFETY_CHECKS
+		arikkei_return_val_if_fail (parent_type && (az_type_get_head_type (parent_type) == AZ_CLASS_TYPE (pklass)), pklass->impl.type);
+#endif
+		return parent_type;
 	}
 	return pklass->impl.type;
 }

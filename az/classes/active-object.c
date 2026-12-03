@@ -370,5 +370,5 @@ aobj_attrd_set (const AZAttribDictImplementation *aa_impl, AZAttribDict *aa_inst
 		return az_active_object_clear_attribute (aobj, key);
 	}
 	attr = az_active_object_get_attribute_slot (aobj, key, 1);
-	return az_packed_value_set_autobox (&attr->value, impl, inst);
+	return az_packed_value_set (&attr->value, impl, inst);
 }

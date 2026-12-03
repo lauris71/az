@@ -523,7 +523,6 @@ typedef struct _AZString AZString;
 typedef struct _AZBoxedValue AZBoxedValue;
 typedef struct _AZBoxedInterface AZBoxedInterface;
 typedef struct _AZPackedValue AZPackedValue;
-typedef struct _AZPackedValue64 AZPackedValue64;
 typedef struct _AZObject AZObject;
 
 typedef struct _AZSignature AZSignature;

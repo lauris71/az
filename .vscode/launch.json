@@ -12,6 +12,14 @@
         {
             "type": "lldb",
             "request": "launch",
+            "name": "Test HashSet",
+            "program": "${workspaceFolder}/build/tests/az_test",
+            "args": ["hash-set"],
+            "cwd": "${workspaceFolder}/build/tests/"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
             "name": "Test HashMap",
             "program": "${workspaceFolder}/build/tests/az_test",
             "args": ["hash-map"],

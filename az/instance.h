@@ -134,13 +134,22 @@ unsigned int az_instance_implements(const AZImplementation *impl, void *inst, un
  *
  * Identity is bitwise equality of the instance data (values) or pointer
  * equality (blocks); real equality is the job of a future AZClass::equals
- * virtual. Boxed interfaces are dug into: their identity is the presented
- * view plus the container (the container pointer for reference containers,
- * the container data for value containers).
+ * virtual. Boxed interfaces are dug into: a box presents (view impl,
+ * container). Identity of interface views depends on the container:
+ * - reference containers (and naked views in general): the presented
+ *   pointer - interfaces are identical only inside the same container (the
+ *   naked iface is just the iface part of the same box, so boxing and
+ *   unboxing preserve identity);
+ * - boxed value containers: the container content - the same iface impl and
+ *   value impl plus bitwise-equal data (empty containers have no content and
+ *   collapse to the two implementations). A naked presentation is a
+ *   different identity class and is never identical to a box.
  *
- * Note: comparing naked interface views of value types is not reliable - the
- * view pointers are interior to independent copies, so equal copies report as
- * distinct. Box at least one side for data identity.
+ * Known deviation from boxing transparency: unboxing a box of a value
+ * container yields its iface part, which is NOT identical to the box - the
+ * content identity of the box has no unary naked counterpart. Boxed value
+ * containers are identified by content (e.g. counting equal handlers); naked
+ * views and reference containers by pointer.
  *
  * Nulls: (NULL, *) is the untyped null (the instance is not checked at all)
  * and is identical only to another untyped null; (impl, NULL) is a typed null,
@@ -155,6 +164,31 @@ unsigned int az_instance_implements(const AZImplementation *impl, void *inst, un
  * @return 1 if identical, 0 if not
  */
 unsigned int az_instance_is_identical (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs);
+
+/**
+ * @brief Hash an instance for identity-based hash tables
+ *
+ * The default hash is exactly parallel to az_instance_is_identical: identical
+ * instances always hash equal, so the defaults can key a hash table on
+ * identity without any class virtuals. The case analysis mirrors it:
+ * (NULL, *) is one constant (the instance is not checked); (impl, NULL) is a
+ * typed null keyed by the presented view; boxed interfaces are dug into (the
+ * box presents (view impl, container)); boxed value containers hash the
+ * presented view, the value impl and the container data (empty containers
+ * hash the two impls only); value views hash their data (zero-sized values
+ * hash by view only); everything else - interface and reference views - hash
+ * the presented pointer. The seed is folded into every case; pass a constant
+ * for seed-independent hashes.
+ *
+ * The hash and the identity relation agree exactly: identical instances always
+ * hash equal and nothing else is required.
+ *
+ * @param impl the instance implementation
+ * @param inst the instance
+ * @param seed the hash seed
+ * @return the hash
+ */
+uint64_t az_instance_hash (const AZImplementation *impl, const void *inst, uint64_t seed);
 
 int64_t az_instance_serialize (const AZImplementation *impl, void *inst, uint8_t *d, uint64_t dlen);
 /**

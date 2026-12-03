@@ -16,12 +16,12 @@
 
 static void map_implementation_init(AZMapImplementation *impl);
 
-unsigned int keyset_get_element_type (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst);
+static unsigned int keyset_get_element_type (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst);
 static uint64_t keyset_get_size (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst);
-unsigned int keyset_contains (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZImplementation *val_impl, const void *val_inst);
-const AZImplementation *keyset_get_iterator (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter);
-const AZImplementation *keyset_iterator_next (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter);
-const AZImplementation *keyset_get_element (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZValue *iter, AZValue *val, unsigned int size);
+static unsigned int keyset_contains (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZImplementation *val_impl, const void *val_inst);
+static const AZImplementation *keyset_get_iterator (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter);
+static const AZImplementation *keyset_iterator_next (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter);
+static const AZImplementation *keyset_get_element (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZValue *iter, AZValue *val, unsigned int size);
 
 static unsigned int map_type = 0;
 static AZMapClass *map_class;
@@ -57,7 +57,7 @@ map_implementation_init(AZMapImplementation *impl)
 	impl->keyset_impl.collection_impl.get_element = keyset_get_element;
 }
 
-unsigned int
+static unsigned int
 keyset_get_element_type (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst)
 {
 	AZMapImplementation *map_impl = (AZMapImplementation *) ARIKKEI_BASE_ADDRESS(AZMapImplementation,keyset_impl,coll_impl);
@@ -71,28 +71,28 @@ keyset_get_size (const AZCollectionImplementation *coll_impl, AZCollection *coll
 	return map_impl->collection_impl.get_size(&map_impl->collection_impl, coll_inst);
 }
 
-unsigned int
+static unsigned int
 keyset_contains (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZImplementation *val_impl, const void *val_inst)
 {
 	AZMapImplementation *map_impl = (AZMapImplementation *) ARIKKEI_BASE_ADDRESS(AZMapImplementation,keyset_impl,coll_impl);
 	return map_impl->contains_key(map_impl, (AZMap *) coll_inst, val_impl, val_inst);
 }
 
-const AZImplementation *
+static const AZImplementation *
 keyset_get_iterator (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter)
 {
 	AZMapImplementation *map_impl = (AZMapImplementation *) ARIKKEI_BASE_ADDRESS(AZMapImplementation,keyset_impl,coll_impl);
 	return map_impl->collection_impl.get_iterator(&map_impl->collection_impl, coll_inst, iter);
 }
 
-const AZImplementation *
+static const AZImplementation *
 keyset_iterator_next (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter)
 {
 	AZMapImplementation *map_impl = (AZMapImplementation *) ARIKKEI_BASE_ADDRESS(AZMapImplementation,keyset_impl,coll_impl);
 	return map_impl->collection_impl.iterator_next(&map_impl->collection_impl, coll_inst, iter);
 }
 
-const AZImplementation *
+static const AZImplementation *
 keyset_get_element (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZValue *iter, AZValue *val, unsigned int size)
 {
 	AZMapImplementation *map_impl = (AZMapImplementation *) ARIKKEI_BASE_ADDRESS(AZMapImplementation,keyset_impl,coll_impl);

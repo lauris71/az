@@ -9,64 +9,97 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <arikkei/arikkei-iolib.h>
 #include <az/base.h>
+#include <az/boxed-value.h>
+#include <az/extend.h>
 #include <az/value.h>
 #include <az/packed-value.h>
 
 #include "hash-set.h"
 
-#ifdef _WIN32
-#define aligned_alloc(a,s) _aligned_malloc(s,a)
-#define aligned_free(p) _aligned_free(p)
-#else
-#define aligned_free(p) free(p)
-#endif
-
 struct _AZHashSetEntry {
     uint32_t next;
+	uint32_t hval;
+	const AZImplementation *el_impl;
 };
 
 #define EMPTY 0
 #define END 1
 
-static AZHashSetEntry *
-entry_ptr(const AZHashSetImplementation *impl, AZHashSetEntry *entries, unsigned int pos)
+/* The API accepts boxed values and unboxes them transparently (boxed interfaces
+ * are opaque block values and are left alone) */
+static const void *
+hset_unbox (const AZImplementation **impl, const void *inst)
 {
-	return (AZHashSetEntry *) ((char *) entries + pos * impl->entry_size);
+	if (inst && (*impl == AZ_BOXED_VALUE_IMPL)) {
+		const AZBoxedValue *boxed = (const AZBoxedValue *) inst;
+		*impl = (const AZImplementation *) boxed->klass;
+		return &boxed->val;
+	}
+	return inst;
+}
+
+static AZHashSetEntry *
+entry_ptr(const AZHashSet *hset, AZHashSetEntry *entries, unsigned int pos)
+{
+	return (AZHashSetEntry *) ((char *) entries + pos * hset->entry_size);
 }
 
 static AZValue *
-elem_ptr(const AZHashSetImplementation *impl, AZHashSetEntry *entry)
+elem_val(const AZHashSet *hset, AZHashSetEntry *entry)
 {
-	return (AZValue *) ((char *) entry + impl->elem_offset);
+	return (AZValue *) ((char *) entry + hset->elem_offset);
 }
 
 static void *
-elem_inst(const AZHashSetImplementation *impl, AZHashSetEntry *entry)
+elem_inst(const AZHashSet *hset, AZHashSetEntry *entry, const AZImplementation **el_impl)
 {
-	return az_value_get_inst_raw(impl->elem_impl, elem_ptr(impl, entry));
+	return az_value_get_inst(entry->el_impl, elem_val(hset, entry), el_impl);
+}
+
+static uint64_t
+hset_hash(const AZHashSet *hset, const AZImplementation *impl, const void *inst) {
+	if (hset->hash) return hset->hash(impl, inst, hset->seed);
+	return az_instance_hash(impl, inst, hset->seed);
+}
+
+static uint64_t
+elem_hash(const AZHashSet *hset, AZHashSetEntry *entry) {
+	const AZImplementation *el_impl;
+	void *el_inst = az_value_get_inst(entry->el_impl, elem_val(hset, entry), &el_impl);
+	return hset_hash(hset, el_impl, el_inst);
+}
+
+static unsigned int
+elem_is_equal(const AZHashSet *hset, AZHashSetEntry *entry, const AZImplementation *impl, const void *inst) {
+	const AZImplementation *el_impl;
+	void *el_inst = az_value_get_inst(entry->el_impl, elem_val(hset, entry), &el_impl);
+	if (hset->equal) return hset->equal(impl, inst, el_impl, el_inst);
+	return az_instance_is_identical(impl, inst, el_impl, el_inst);
 }
 
 static inline void
-clear_entry(const AZHashSetImplementation *impl, AZHashSetEntry *entry)
+clear_entry(const AZHashSet *hset, AZHashSetEntry *entry)
 {
-    az_value_clear(impl->elem_impl, elem_ptr(impl, entry));
+    az_value_clear(entry->el_impl, elem_val(hset, entry));
 }
 
-static void
-set_entry(const AZHashSetImplementation *impl, AZHashSetEntry *entry, unsigned int next, void *elem)
+static int
+set_entry(const AZHashSet *hset, AZHashSetEntry *entry, uint32_t hval, uint32_t next, const AZImplementation *el_impl, void *el_inst)
 {
+	AZValue *dst = elem_val(hset, entry);
+	/* Transparent with the slot bound: values that do not fit are boxed. The
+	 * entry is only linked on success, so a failed set leaves it untouched */
+	int result = az_value_set(el_impl, &entry->el_impl, dst, hset->elem_size, el_inst);
+	if (result != AZ_OK) return result;
 	entry->next = next;
-	AZValue *dst = elem_ptr(impl, entry);
-    az_value_set_raw(impl->elem_impl, dst, elem);
+	entry->hval = hval;
+	return AZ_OK;
 }
 
-static AZHashSetEntry *allocate_entries(const AZHashSetImplementation *impl, unsigned int size, unsigned int root_size);
-static void reallocate (const AZHashSetImplementation *impl, AZHashSet *hset, unsigned int new_root_size);
-
-static void hset_implementation_init (AZHashSetImplementation *impl);
-static void hset_instance_init (const AZHashSetImplementation *impl, AZHashSet *hset);
-static void hset_instance_finalize (const AZHashSetImplementation *impl, AZHashSet *hset);
+static void hset_class_init (AZHashSetClass *klass);
+static void hset_instance_finalize (const AZHashSetClass *klass, AZHashSet *hset);
 
 static unsigned int hset_get_element_type (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst);
 static uint64_t hset_get_size(const AZCollectionImplementation *coll_impl, AZCollection *coll_inst);
@@ -78,6 +111,57 @@ static const AZImplementation *hset_get_element (const AZCollectionImplementatio
 static unsigned int hset_type = 0;
 static AZHashSetClass *hset_class;
 
+static AZHashSetEntry *
+hset_allocate_entries(const AZHashSet *hset, unsigned int size, unsigned int root_size)
+{
+	AZHashSetEntry *entries = (AZHashSetEntry *) arikkei_aligned_alloc (16, size * hset->entry_size);
+	if (!entries) return NULL;
+    memset(entries, 0, size * hset->entry_size);
+    for (unsigned int i = root_size; i < size - 1; i++) {
+        *((unsigned int *) ((char *) entries + i * hset->entry_size)) = i + 1;
+    }
+    *((unsigned int *) ((char *) entries + (size - 1) * hset->entry_size)) = END;
+	return entries;
+}
+
+static int
+hset_reallocate(AZHashSet *hset, unsigned int new_root_size)
+{
+	unsigned int new_size = 3 * new_root_size;
+	AZHashSetEntry *new_entries =  hset_allocate_entries(hset, new_size, new_root_size);
+	if (!new_entries) return AZ_OUT_OF_MEMORY;
+	unsigned int new_free = new_root_size;
+	for (unsigned int hval = 0; hval < hset->root_size; hval++) {
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, hval);
+		if(root_entry->next == EMPTY) continue;
+		unsigned int pos = hval;
+		do {
+			AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+			uint64_t new_hash = elem_hash(hset, entry);
+			uint32_t new_root_idx = new_hash % new_root_size;
+			AZHashSetEntry *new_root_entry = entry_ptr(hset, new_entries, new_root_idx);
+			if (new_root_entry->next == EMPTY) {
+				memcpy(new_root_entry, entry, hset->entry_size);
+				new_root_entry->next = END;
+			} else {
+				unsigned int new_next = new_root_entry->next;
+				new_root_entry->next = new_free;
+				AZHashSetEntry *new_entry = entry_ptr(hset, new_entries, new_free);
+				new_free = new_entry->next;
+				memcpy(new_entry, entry, hset->entry_size);
+				new_entry->next = new_next;
+			}
+			pos = entry->next;
+		} while (pos != END);
+	}
+	arikkei_aligned_free (hset->entries);
+	hset->root_size = new_root_size;
+	hset->allocated_size = new_size;
+	hset->free = new_free;
+	hset->entries = new_entries;
+	return AZ_OK;
+}
+
 unsigned int
 az_hash_set_get_type (void)
 {
@@ -85,12 +169,11 @@ az_hash_set_get_type (void)
 	if (t) return t;
 	AZ_TYPES_LOCK();
 	if (!hset_type) {
-		hset_class = (AZHashSetClass *) az_register_interface_type (&hset_type, (const unsigned char *) "AZHashSet", AZ_TYPE_SET,
-			sizeof(AZHashSetClass), sizeof(AZHashSetImplementation), sizeof(AZHashSet), AZ_FLAG_ZERO_MEMORY | AZ_FLAG_CONSTRUCT,
-			0, 0,
-			NULL,
-			(void (*) (AZImplementation *)) hset_implementation_init,
-            (void (*) (const AZImplementation *, void *)) hset_instance_init,
+		hset_class = (AZHashSetClass *) az_register_type (&hset_type, (const unsigned char *) "AZHashSet", AZ_TYPE_BLOCK,
+			sizeof(AZHashSetClass), sizeof(AZHashSet), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
+			1, 0,
+			(void (*) (AZClass *)) hset_class_init,
+            NULL,
             (void (*) (const AZImplementation *, void *)) hset_instance_finalize);
 	}
 	t = hset_type;
@@ -99,52 +182,70 @@ az_hash_set_get_type (void)
 }
 
 static void
-hset_implementation_init (AZHashSetImplementation *impl)
+hset_class_init (AZHashSetClass *klass)
 {
-	impl->set_impl.collection_impl.get_element_type = hset_get_element_type;
-	impl->set_impl.collection_impl.get_size = hset_get_size;
-	impl->set_impl.collection_impl.contains = hset_contains;
-	impl->set_impl.collection_impl.get_iterator = hset_get_iter;
-	impl->set_impl.collection_impl.iterator_next = hset_iter_next;
-	impl->set_impl.collection_impl.get_element = hset_get_element;
-    impl->elem_impl = NULL;
-    impl->root_size = 31;
-    impl->entry_size = 0;
-    impl->elem_offset = 0;
-    impl->elem_size = 0;
+	az_class_declare_interface((AZClass *) klass, 0, AZ_TYPE_SET, offsetof(AZHashSetClass,set_impl), 0);
+	klass->set_impl.collection_impl.get_element_type = hset_get_element_type;
+	klass->set_impl.collection_impl.get_size = hset_get_size;
+	klass->set_impl.collection_impl.contains = hset_contains;
+	klass->set_impl.collection_impl.get_iterator = hset_get_iter;
+	klass->set_impl.collection_impl.iterator_next = hset_iter_next;
+	klass->set_impl.collection_impl.get_element = hset_get_element;
 }
 
 static void
-hset_instance_init (const AZHashSetImplementation *impl, AZHashSet *hset)
-{
-    hset->root_size = impl->root_size;
-    hset->allocated_size = 3 * impl->root_size;
-    hset->free = hset->root_size;
-    hset->entries = allocate_entries(impl, hset->allocated_size, hset->root_size);
-}
-
-static void
-hset_instance_finalize (const AZHashSetImplementation *impl, AZHashSet *hset)
+hset_instance_finalize (const AZHashSetClass *klass, AZHashSet *hset)
 {
 	for (unsigned int i = 0; i < hset->root_size; i++) {
-		AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, i);
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, i);
 		if (root_entry->next == EMPTY) continue;
-		clear_entry(impl, root_entry);
+		clear_entry(hset, root_entry);
 		unsigned int pos = root_entry->next;
 		while (pos != END) {
-			AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-			clear_entry(impl, entry);
+			AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+			clear_entry(hset, entry);
 			pos = entry->next;
 		}
 	}
-    aligned_free(hset->entries);
+    arikkei_aligned_free(hset->entries);
+}
+
+int
+az_hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size)
+{
+	arikkei_return_val_if_fail(hset != NULL, AZ_NULL_VALUE);
+	arikkei_return_val_if_fail(el_type, AZ_INVALID_VALUE);
+	arikkei_return_val_if_fail(root_size > 1, AZ_INVALID_VALUE);
+	/* The custom init frontend (the generic init takes no arguments); the
+	 * instance is discarded with the generic az_instance_finalize */
+	az_instance_init_by_type(hset, az_hash_set_get_type());
+	/* Element slot: sizes below 16 reserve a full 16-byte value, larger sizes
+	 * are rounded up to a multiple of 16 */
+	unsigned int elem_capacity = (elem_size < AZ_PACKED_VALUE_MAX_SIZE) ? AZ_PACKED_VALUE_MAX_SIZE : ((elem_size + 15) & ~(unsigned int) 15);
+	arikkei_return_val_if_fail(elem_capacity <= 0xfff0, AZ_INVALID_VALUE);
+	hset->hash = hash;
+	hset->equal = equal;
+	hset->elem_type = el_type;
+	hset->seed = seed;
+	hset->elem_offset = (uint16_t) sizeof(AZHashSetEntry);
+	hset->elem_size = (uint16_t) elem_capacity;
+	hset->entry_size = hset->elem_offset + elem_capacity;
+	hset->root_size = root_size;
+	hset->allocated_size = 3 * root_size;
+	hset->free = root_size;
+	hset->entries = hset_allocate_entries(hset, hset->allocated_size, root_size);
+	if (!hset->entries) {
+		hset->root_size = 0;
+		return AZ_OUT_OF_MEMORY;
+	}
+	return AZ_OK;
 }
 
 static unsigned int
 hset_get_element_type (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst)
 {
-	AZHashSetImplementation *hset_impl = (AZHashSetImplementation *) coll_impl;
-	return AZ_IMPL_TYPE(hset_impl->elem_impl);
+	AZHashSet *hset = (AZHashSet *) coll_inst;
+	return hset->elem_type;
 }
 
 static uint64_t
@@ -157,18 +258,18 @@ hset_get_size(const AZCollectionImplementation *coll_impl, AZCollection *coll_in
 static unsigned int
 hset_contains (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZImplementation *impl, const void *inst)
 {
-	AZHashSetImplementation *hset_impl = (AZHashSetImplementation *) coll_impl;
 	AZHashSet *hset = (AZHashSet *) coll_inst;
-	return az_hash_set_contains(hset_impl, hset, inst);
+	arikkei_return_val_if_fail(hset->root_size != 0, 0);
+	return az_hash_set_contains(hset, impl, inst);
 }
 
 static const AZImplementation *
 hset_get_iter (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter)
 {
-	AZHashSetImplementation *impl = (AZHashSetImplementation *) coll_impl;
 	AZHashSet *hset = (AZHashSet *) coll_inst;
+	arikkei_return_val_if_fail(hset->root_size != 0, NULL);
 	for (unsigned int hval = 0; hval < hset->root_size; hval++) {
-		AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, hval);
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, hval);
 		if (root_entry->next != EMPTY) {
 			iter->uint64_v = ((uint64_t) hval << 32) | hval;
 			return &AZUint64Klass.impl;
@@ -180,17 +281,17 @@ hset_get_iter (const AZCollectionImplementation *coll_impl, AZCollection *coll_i
 static const AZImplementation *
 hset_iter_next (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter)
 {
-	AZHashSetImplementation *impl = (AZHashSetImplementation *) coll_impl;
 	AZHashSet *hset = (AZHashSet *) coll_inst;
+	arikkei_return_val_if_fail(hset->root_size != 0, NULL);
 	uint32_t hval = (uint32_t) (iter->uint64_v >> 32);
 	uint32_t pos = (uint32_t) iter->uint64_v;
-	AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
+	AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
 	if (entry->next != END) {
 		iter->uint64_v = ((uint64_t) hval << 32) | entry->next;
 		return &AZUint64Klass.impl;
 	}
 	for (hval += 1; hval < hset->root_size; hval++) {
-		AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, hval);
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, hval);
 		if (root_entry->next != EMPTY) {
 			iter->uint64_v = ((uint64_t) hval << 32) | hval;
 			return &AZUint64Klass.impl;
@@ -202,140 +303,168 @@ hset_iter_next (const AZCollectionImplementation *coll_impl, AZCollection *coll_
 static const AZImplementation *
 hset_get_element (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZValue *iter, AZValue *val, unsigned int size)
 {
-	AZHashSetImplementation *impl = (AZHashSetImplementation *) coll_impl;
 	AZHashSet *hset = (AZHashSet *) coll_inst;
+	arikkei_return_val_if_fail(hset->root_size != 0, NULL);
 	uint32_t pos = (uint32_t) iter->uint64_v;
-	AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-	{
-		const AZImplementation *result;
-		if (az_value_copy (impl->elem_impl, &result, val, size, elem_ptr(impl, entry)) != AZ_OK) return NULL;
-		return result;
-	};
+	AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+	const AZImplementation *result;
+	if (az_value_copy(entry->el_impl, &result, val, size, elem_val(hset, entry)) != AZ_OK) return NULL;
+	return result;
 }
 
-void
-az_hash_set_insert(const AZHashSetImplementation *impl, AZHashSet *hset, void *elem)
+int
+az_hash_set_insert(AZHashSet *hset, const AZImplementation *impl, void *inst)
 {
-	unsigned int pos = impl->hash(impl, elem) % hset->root_size;
-	AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, pos);
+	arikkei_return_val_if_fail(hset->root_size != 0, AZ_INVALID_VALUE);
+	inst = (void *) hset_unbox(&impl, inst);
+	arikkei_return_val_if_fail(az_type_is_a(AZ_IMPL_TYPE(impl), hset->elem_type), AZ_INVALID_TYPE);
+	uint64_t hash = hset_hash(hset, impl, inst);
+	uint32_t root_idx = hash % hset->root_size;
+	uint32_t hval = hash >> 32;
+	AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, root_idx);
 	if(root_entry->next == EMPTY) {
-		set_entry(impl, root_entry, END, elem);
+		int result = set_entry(hset, root_entry, hval, END, impl, inst);
+		if (result != AZ_OK) return result;
 		hset->size += 1;
-		return;
+		return AZ_OK;
 	}
-	if (impl->equal(impl, elem, elem_inst(impl, root_entry))) {
-		return;
+	if ((root_entry->hval == hval) && elem_is_equal(hset, root_entry, impl, inst)) {
+		return AZ_OK;
 	}
-	pos = root_entry->next;
+	unsigned int pos = root_entry->next;
 	while (pos != END) {
-		AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-		if (impl->equal(impl, elem, elem_inst(impl, entry))) {
-			return;
+		AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+		if ((entry->hval == hval) && elem_is_equal(hset, entry, impl, inst)) {
+			return AZ_OK;
 		}
 		pos = entry->next;
 	}
 	if (hset->free != END) {
 		pos = hset->free;
-		AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
+		AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
 		hset->free = entry->next;
-		set_entry(impl, entry, root_entry->next, elem);
+		int result = set_entry(hset, entry, hval, root_entry->next, impl, inst);
+		if (result != AZ_OK) {
+			/* Put the slot back onto the free list */
+			entry->next = hset->free;
+			hset->free = pos;
+			return result;
+		}
 		root_entry->next = pos;
 		hset->size += 1;
-		return;
+		return AZ_OK;
 	}
-	reallocate (impl, hset, hset->root_size << 1);
-	az_hash_set_insert(impl, hset, elem);
+	int result = hset_reallocate (hset, hset->root_size << 1);
+	if (result != AZ_OK) return result;
+	return az_hash_set_insert(hset, impl, inst);
 }
 
-unsigned int
-az_hash_set_remove(const AZHashSetImplementation *impl, AZHashSet *hset, const void *elem)
+int
+az_hash_set_remove(AZHashSet *hset, const AZImplementation *impl, const void *inst)
 {
-	unsigned int hval = impl->hash(impl, elem) % hset->root_size;
-	AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, hval);
-	if(root_entry->next == EMPTY) return 0;
-	if (impl->equal(impl, elem, elem_inst(impl, root_entry))) {
-		clear_entry(impl, root_entry);
+	arikkei_return_val_if_fail(hset->root_size != 0, AZ_INVALID_VALUE);
+	inst = hset_unbox(&impl, inst);
+	arikkei_return_val_if_fail(az_type_is_a(AZ_IMPL_TYPE(impl), hset->elem_type), AZ_INVALID_TYPE);
+	uint64_t hash = hset_hash(hset, impl, inst);
+	uint32_t root_idx = hash % hset->root_size;
+	uint32_t hval = hash >> 32;
+	AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, root_idx);
+	if(root_entry->next == EMPTY) return AZ_NOT_FOUND;
+	if ((root_entry->hval == hval) && elem_is_equal(hset, root_entry, impl, inst)) {
+		clear_entry(hset, root_entry);
 		if (root_entry->next != END) {
 			int pos = root_entry->next;
-			AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-			memcpy(root_entry, entry, impl->entry_size);
+			AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+			memcpy(root_entry, entry, hset->entry_size);
 			entry->next = hset->free;
 			hset->free = pos;
 		} else {
 			root_entry->next = EMPTY;
 		}
 		hset->size -= 1;
-		return 1;
+		return AZ_OK;
 	}
 	AZHashSetEntry *prev_entry = root_entry;
 	int pos = root_entry->next;
 	while (pos != END) {
-		AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-		if (impl->equal (impl, elem, elem_inst(impl, entry))) {
-			clear_entry(impl, entry);
+		AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+		if ((entry->hval == hval) && elem_is_equal(hset, entry, impl, inst)) {
+			clear_entry(hset, entry);
 			prev_entry->next = entry->next;
 			entry->next = hset->free;
 			hset->free = pos;
 			hset->size -= 1;
-			return 1;
+			return AZ_OK;
 		}
 		prev_entry = entry;
 		pos = entry->next;
 	}
-	return 0;
+	return AZ_NOT_FOUND;
 }
 
-void
-az_hash_set_clear(const AZHashSetImplementation *impl, AZHashSet *hset)
+int
+az_hash_set_clear(AZHashSet *hset)
 {
+	arikkei_return_val_if_fail(hset->root_size != 0, AZ_INVALID_VALUE);
 	for (unsigned int hval = 0; hval < hset->root_size; hval++) {
-		AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, hval);
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, hval);
 		if (root_entry->next == EMPTY) continue;
-		clear_entry(impl, root_entry);
+		clear_entry(hset, root_entry);
 		unsigned int pos = root_entry->next;
 		root_entry->next = EMPTY;
 		while (pos != END) {
-			AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-			clear_entry(impl, entry);
+			AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+			clear_entry(hset, entry);
 			pos = entry->next;
 		}
 	}
 	for (unsigned int pos = hset->root_size; pos < (hset->allocated_size - 1); pos++) {
-		AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
+		AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
 		entry->next = pos + 1;
 	}
-	AZHashSetEntry *entry = entry_ptr(impl, hset->entries, hset->allocated_size - 1);
+	AZHashSetEntry *entry = entry_ptr(hset, hset->entries, hset->allocated_size - 1);
 	entry->next = END;
 	hset->free = hset->root_size;
 	hset->size = 0;
+	return AZ_OK;
 }
 
 unsigned int
-az_hash_set_contains(const AZHashSetImplementation *impl, AZHashSet *hset, const void *elem)
+az_hash_set_contains(AZHashSet *hset, const AZImplementation *impl, const void *inst)
 {
-	unsigned int pos = impl->hash(impl, elem) % hset->root_size;
-	AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
+	arikkei_return_val_if_fail(hset->root_size != 0, 0);
+	inst = hset_unbox(&impl, inst);
+	if (!az_type_is_a(AZ_IMPL_TYPE(impl), hset->elem_type)) return 0;
+	uint64_t hash = hset_hash(hset, impl, inst);
+	uint32_t root_idx = hash % hset->root_size;
+	uint32_t hval = hash >> 32;
+	AZHashSetEntry *entry = entry_ptr(hset, hset->entries, root_idx);
 	if (entry->next == EMPTY) return 0;
-	if (impl->equal(impl, elem, elem_inst(impl, entry))) return 1;
-	for (pos = entry->next; pos != END; pos = entry->next) {
-		entry = entry_ptr(impl, hset->entries, pos);
-		if (impl->equal(impl, elem, elem_inst(impl, entry))) return 1;
+	if ((entry->hval == hval) && elem_is_equal(hset, entry, impl, inst)) return 1;
+	for (uint32_t pos = entry->next; pos != END; pos = entry->next) {
+		entry = entry_ptr(hset, hset->entries, pos);
+		if ((entry->hval == hval) && elem_is_equal(hset, entry, impl, inst)) return 1;
 	}
 	return 0;
 }
 
 int
-az_hash_set_forall (const AZHashSetImplementation *impl, AZHashSet *hset, int (* forall) (const void *, void *), void *data)
+az_hash_set_forall(AZHashSet *hset, int (* forall) (const AZImplementation *el_impl, const void *el_inst, void *data), void *data)
 {
+	arikkei_return_val_if_fail(hset->root_size != 0, AZ_INVALID_VALUE);
 	for (unsigned int hval = 0; hval < hset->root_size; hval++) {
-		AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, hval);
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, hval);
 		if (root_entry->next == EMPTY) continue;
-		int result = forall(elem_inst(impl, root_entry), data);
+		const AZImplementation *el_impl;
+		void *el_inst = elem_inst(hset, root_entry, &el_impl);
+		int result = forall(el_impl, el_inst, data);
 		if (result) return result;
 		unsigned int pos = root_entry->next;
 		while (pos != END) {
-			AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-			result = forall(elem_inst(impl, entry), data);
+			AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
+			const AZImplementation *el_impl;
+			void *el_inst = elem_inst(hset, entry, &el_impl);
+			result = forall(el_impl, el_inst, data);
 			if (result) return result;
 			pos = entry->next;
 		}
@@ -343,17 +472,20 @@ az_hash_set_forall (const AZHashSetImplementation *impl, AZHashSet *hset, int (*
 	return AZ_OK;
 }
 
-unsigned int
-az_hash_set_remove_all (const AZHashSetImplementation *impl, AZHashSet *hset, unsigned int (*remove) (const void *, void *), void *data)
+int
+az_hash_set_remove_all(AZHashSet *hset, unsigned int (*remove) (const AZImplementation *el_impl, const void *el_inst, void *data), void *data)
 {
+	arikkei_return_val_if_fail(hset->root_size != 0, AZ_INVALID_VALUE);
 	unsigned int n_removed = 0;
 	for (unsigned int hval = 0; hval < hset->root_size; hval++) {
-		AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, hval);
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, hval);
 		if (root_entry->next == EMPTY) continue;
 		unsigned int pos = root_entry->next;
 		AZHashSetEntry *prev;
-		if (remove(elem_inst(impl, root_entry), data)) {
-			clear_entry(impl, root_entry);
+		const AZImplementation *el_impl;
+		void *el_inst = elem_inst(hset, root_entry, &el_impl);
+		if (remove(el_impl, el_inst, data)) {
+			clear_entry(hset, root_entry);
 			root_entry->next = EMPTY;
 			hset->size -= 1;
 			n_removed += 1;
@@ -362,10 +494,12 @@ az_hash_set_remove_all (const AZHashSetImplementation *impl, AZHashSet *hset, un
 			prev = root_entry;
 		}
 		while (pos != END) {
-			AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
+			AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
 			unsigned int next = entry->next;
-			if (remove(elem_inst(impl, entry), data)) {
-				clear_entry(impl, entry);
+			const AZImplementation *el_impl;
+			void *el_inst = elem_inst(hset, entry, &el_impl);
+			if (remove(el_impl, el_inst, data)) {
+				clear_entry(hset, entry);
 				entry->next = hset->free;
 				hset->free = pos;
 				if (prev) prev->next = next;
@@ -373,7 +507,7 @@ az_hash_set_remove_all (const AZHashSetImplementation *impl, AZHashSet *hset, un
 				n_removed += 1;
 			} else {
 				if (!prev) {
-					memcpy(root_entry, entry, impl->entry_size);
+					memcpy(root_entry, entry, hset->entry_size);
 					prev = root_entry;
 					entry->next = hset->free;
 					hset->free = pos;
@@ -385,51 +519,4 @@ az_hash_set_remove_all (const AZHashSetImplementation *impl, AZHashSet *hset, un
 		}
 	}
 	return n_removed;
-}
-
-static AZHashSetEntry *
-allocate_entries(const AZHashSetImplementation *impl, unsigned int size, unsigned int root_size)
-{
-	AZHashSetEntry *entries = (AZHashSetEntry *) aligned_alloc (16, size * impl->entry_size);
-    memset(entries, 0, size * impl->entry_size);
-    for (unsigned int i = root_size; i < size - 1; i++) {
-        *((unsigned int *) ((char *) entries + i * impl->entry_size)) = i + 1;
-    }
-    *((unsigned int *) ((char *) entries + (size - 1) * impl->entry_size)) = END;
-	return entries;
-}
-
-static void
-reallocate (const AZHashSetImplementation *impl, AZHashSet *hset, unsigned int new_root_size)
-{
-	unsigned int new_size = 3 * new_root_size;
-	AZHashSetEntry *new_entries =  allocate_entries(impl, new_size, new_root_size);
-	unsigned int new_free = new_root_size;
-	for (unsigned int hval = 0; hval < hset->root_size; hval++) {
-		AZHashSetEntry *root_entry = entry_ptr(impl, hset->entries, hval);
-		if(root_entry->next == EMPTY) continue;
-		unsigned int pos = hval;
-		do {
-			AZHashSetEntry *entry = entry_ptr(impl, hset->entries, pos);
-			unsigned int new_hval = impl->hash(impl, elem_inst(impl, entry)) % new_root_size;
-			AZHashSetEntry *new_root_entry = entry_ptr(impl, new_entries, new_hval);
-			if (new_root_entry->next == EMPTY) {
-				memcpy(new_root_entry, entry, impl->entry_size);
-				new_root_entry->next = END;
-			} else {
-				unsigned int new_next = new_root_entry->next;
-				new_root_entry->next = new_free;
-				AZHashSetEntry *new_entry = entry_ptr(impl, new_entries, new_free);
-				new_free = new_entry->next;
-				memcpy(new_entry, entry, impl->entry_size);
-				new_entry->next = new_next;
-			}
-			pos = entry->next;
-		} while (pos != END);
-	}
-	aligned_free (hset->entries);
-	hset->root_size = new_root_size;
-	hset->allocated_size = new_size;
-	hset->free = new_free;
-	hset->entries = new_entries;
 }

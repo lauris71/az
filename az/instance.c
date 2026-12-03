@@ -19,6 +19,7 @@
 #include <az/extend.h>
 #include <az/field.h>
 #include <az/function.h>
+#include <az/hash.h>
 #include <az/instance.h>
 #include <az/object.h>
 #include <az/private.h>
@@ -320,30 +321,61 @@ az_instance_is_identical (const AZImplementation *lhs_impl, const void *lhs, con
 	if (l_view != r_view) return 0;
 	/* Typed nulls: identical iff both are null */
 	if (!l_inst || !r_inst) return l_inst == r_inst;
-	if (l_box && r_box && (l_box->val_impl != r_box->val_impl)) return 0;
+	/* Boxed value containers: the container content is the identity (the same
+	 * iface impl and value impl plus equal data); empty containers have no
+	 * content and collapse to the implementations. A naked presentation is a
+	 * different identity class and is never identical to a box (the documented
+	 * deviation from boxing transparency) */
 	const AZImplementation *cont_impl = l_box ? l_box->val_impl : (r_box ? r_box->val_impl : NULL);
 	if (cont_impl && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(cont_impl))) {
-		/* Value container: the container data is the identity */
+		if (!l_box || !r_box) return 0;
+		if (l_box->val_impl != r_box->val_impl) return 0;
 		AZClass *klass = AZ_CLASS_FROM_IMPL(cont_impl);
 		if (!klass->instance_size) return 1;
-		if (l_box && r_box) return !memcmp (&l_box->val, &r_box->val, klass->instance_size);
-		/* One boxed side: relocate the naked view to its container (the offset
-		 * is fixed per (container class, interface)) and compare the data */
-		const AZBoxedInterface *box = l_box ? l_box : r_box;
-		const void *naked_inst = l_box ? r_inst : l_inst;
-		ptrdiff_t delta = (const char *) box->inst - (const char *) &box->val;
-		const void *naked_cont = (const char *) naked_inst - delta;
-		return !memcmp (naked_cont, &box->val, klass->instance_size);
+		return !memcmp (&l_box->val, &r_box->val, klass->instance_size);
 	}
-	/* Reference containers and naked views: identity is the view pointer,
-	 * values are their data (see the header note on naked interface views
-	 * of value types) */
+	/* Value views: values are their data */
 	if (l_view && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(l_view))) {
 		AZClass *klass = AZ_CLASS_FROM_IMPL(l_view);
 		if (klass->instance_size) return !memcmp (l_inst, r_inst, klass->instance_size);
 		return 1;
 	}
+	/* Interface and reference views (and empty value containers): identity is
+	 * the presented pointer - interfaces are identical only inside the same
+	 * container (the naked iface is just the iface part of the same box) */
 	return l_inst == r_inst;
+}
+
+uint64_t
+az_instance_hash (const AZImplementation *impl, const void *inst, uint64_t seed)
+{
+	/* Untyped null: (NULL, *) - the instance is not checked at all (parallel to
+	 * az_instance_is_identical), so the hash cannot depend on it */
+	if (!impl) return az_hash_u64 (0, seed);
+	/* Dig into boxed interfaces: a box presents (view impl, container) */
+	const AZBoxedInterface *box = (impl == (const AZImplementation *) &AZBoxedInterfaceKlass) ? (const AZBoxedInterface *) inst : NULL;
+	const AZImplementation *view = box ? box->impl : impl;
+	const void *vinst = box ? box->inst : inst;
+	/* Typed nulls: identical iff both are null - keyed by the presented view */
+	if (!vinst) return az_hash_u64 ((uintptr_t) view, seed);
+	uint64_t h = az_hash_u64 ((uintptr_t) view, seed);
+	/* Boxed value container: the container content is the identity (the same
+	 * iface impl and value impl plus equal data); empty containers have no
+	 * content and collapse to the implementations */
+	if (box && box->val_impl && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(box->val_impl))) {
+		AZClass *klass = AZ_CLASS_FROM_IMPL(box->val_impl);
+		h = az_hash_u64 ((uintptr_t) box->val_impl, h);
+		if (!klass->instance_size) return h;
+		return az_hash_bytes (&box->val, klass->instance_size, h);
+	}
+	/* Value views: values are their data */
+	if (view && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(view))) {
+		AZClass *klass = AZ_CLASS_FROM_IMPL(view);
+		if (!klass->instance_size) return h;
+		return az_hash_bytes (vinst, klass->instance_size, h);
+	}
+	/* Interface and reference views: identity is the presented pointer */
+	return az_hash_u64 ((uintptr_t) vinst, h);
 }
 
 int64_t
@@ -614,7 +646,7 @@ az_set_property_by_id (const AZClass *def_klass, const AZImplementation *impl, v
 		} else {
 			val = (AZPackedValue *) ((char *) klass + prop->offset);
 		}
-		az_packed_value_set_from_impl_instance (val, prop_impl, prop_inst);
+		return az_packed_value_set (val, prop_impl, prop_inst);
 	} else if (AZ_FIELD_WRITE(prop) == AZ_FIELD_WRITE_METHOD) {
 		return def_klass->set_property (impl, inst, idx, prop_impl, prop_inst);
 	}

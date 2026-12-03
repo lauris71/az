@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <arikkei/hash.h>
 #include <az/az.h>
 #include <az/base.h>
 #include <az/value.h>
@@ -19,151 +20,126 @@
 
 #define NUM_ENTRIES 10000
 
-static uint32_t
-int32_hash(const AZHashMapImplementation *impl, const void *key)
+static uint64_t
+int32_hash(const AZImplementation *key_impl, const void *key_inst, uint64_t seed)
 {
-    uint32_t x = *((const uint32_t *) key);
-    x = ((x >> 16) ^ x) * 0x45d9f3b;
-    x = ((x >> 16) ^ x) * 0x45d9f3b;
-    x = (x >> 16) ^ x;
-    return x;
+    return arikkei_hash_bytes(key_inst, 4, seed);
 }
 
 static unsigned int
-int32_equal(const AZHashMapImplementation *impl, const void *lhs, const void *rhs)
+int32_equal(const AZImplementation *lhs_impl, const void *lhs_inst, const AZImplementation *rhs_impl, const void *rhs_inst)
 {
-    return *((const uint32_t *) lhs) == *((const uint32_t *) rhs);
-}
-
-static unsigned int
-align16(unsigned int v)
-{
-    return (v + 15) & ~(unsigned int) 15;
+    return *((const uint32_t *) lhs_inst) == *((const uint32_t *) rhs_inst);
 }
 
 static void
-hash_map_impl_setup(AZHashMapImplementation *impl, unsigned int root_size)
+hash_map_setup(AZHashMap *hmap, unsigned int root_size)
 {
-    unsigned int key_size = 4;
-    unsigned int val_size = 4;
-    unsigned int key_offset = 8;
-    unsigned int val_offset = align16(key_offset + key_size);
-    unsigned int entry_size = align16(val_offset + val_size);
-
-    az_implementation_init_by_type((AZImplementation *) impl, AZ_TYPE_HASH_MAP);
-    impl->key_impl = &AZInt32Klass.impl;
-    impl->val_impl = &AZInt32Klass.impl;
-    impl->root_size = root_size;
-    impl->entry_size = entry_size;
-    impl->key_offset = key_offset;
-    impl->key_size = key_size;
-    impl->val_offset = val_offset;
-    impl->val_size = val_size;
-    impl->hash = int32_hash;
-    impl->equal = int32_equal;
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_init(hmap, int32_hash, int32_equal, AZ_TYPE_INT32, AZ_TYPE_INT32, root_size, 1234567890, 4, 4));
 }
 
 static unsigned int
-remove_odd_val(const void *key, const void *val, void *data)
+remove_odd_val(const AZImplementation *key_impl, const void *key, const AZImplementation *val_impl, const void *val, void *data)
 {
     return *((const int32_t *) val) & 1;
 }
 
 static void
-test_insert_remove(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, unsigned int n_entries)
+test_insert_remove(int32_t *keys, int32_t *vals, unsigned int n_entries)
 {
     AZHashMap hmap;
-    az_instance_init((const AZImplementation *) impl, &hmap);
+    hash_map_setup(&hmap, 31);
 
-    TEST_ASSERT_EQUAL_UINT(az_collection_get_element_type((AZCollectionImplementation *) impl, (AZCollection *) &hmap), AZ_TYPE_INT32);
-    TEST_ASSERT_EQUAL_UINT(az_collection_get_element_type((AZCollectionImplementation *) impl, (AZCollection *) &hmap), AZ_TYPE_INT32);
+    void *coll_inst;
+    AZCollectionImplementation *coll_impl = (AZCollectionImplementation *) az_instance_get_interface(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap, AZ_TYPE_COLLECTION, &coll_inst);
+    TEST_ASSERT_EQUAL_UINT(az_collection_get_element_type(coll_impl, coll_inst), AZ_TYPE_INT32);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_map_insert(impl, &hmap, &keys[i], &vals[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &vals[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries, hmap.size);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        TEST_ASSERT(az_hash_map_exists(impl, &hmap, &keys[i]));
-        const int32_t *found = (const int32_t *) az_hash_map_lookup(impl, &hmap, &keys[i]);
+        TEST_ASSERT(az_hash_map_contains(&hmap, &AZInt32Klass.impl, &keys[i]));
+        const int32_t *found = (const int32_t *) az_hash_map_lookup(&hmap, &AZInt32Klass.impl, &keys[i]);
         TEST_ASSERT_NOT_NULL(found);
         TEST_ASSERT_EQUAL_INT32(vals[i], *found);
     }
 
     for (unsigned int i = 0; i < n_entries; i += 2) {
-        TEST_ASSERT(az_hash_map_remove(impl, &hmap, &keys[i]));
-        TEST_ASSERT(!az_hash_map_exists(impl, &hmap, &keys[i]));
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_remove(&hmap, &AZInt32Klass.impl, &keys[i]));
+        TEST_ASSERT(!az_hash_map_contains(&hmap, &AZInt32Klass.impl, &keys[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries / 2, hmap.size);
 
     for (unsigned int i = 1; i < n_entries; i += 2) {
-        TEST_ASSERT(az_hash_map_exists(impl, &hmap, &keys[i]));
-        TEST_ASSERT(az_hash_map_remove(impl, &hmap, &keys[i]));
-        TEST_ASSERT(!az_hash_map_exists(impl, &hmap, &keys[i]));
+        TEST_ASSERT(az_hash_map_contains(&hmap, &AZInt32Klass.impl, &keys[i]));
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_remove(&hmap, &AZInt32Klass.impl, &keys[i]));
+        TEST_ASSERT(!az_hash_map_contains(&hmap, &AZInt32Klass.impl, &keys[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(0, hmap.size);
 
-    az_instance_finalize((const AZImplementation *) impl, &hmap);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap);
 }
 
 static void
-test_insert_remove_all(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, unsigned int n_entries)
+test_insert_remove_all(int32_t *keys, int32_t *vals, unsigned int n_entries)
 {
     AZHashMap hmap;
-    az_instance_init((const AZImplementation *) impl, &hmap);
+    hash_map_setup(&hmap, 31);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_map_insert(impl, &hmap, &keys[i], &vals[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &vals[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries, hmap.size);
 
-    unsigned int n_removed = az_hash_map_remove_all(impl, &hmap, remove_odd_val, NULL);
+    int n_removed = az_hash_map_remove_all(&hmap, remove_odd_val, NULL);
     TEST_ASSERT_TRUE(n_removed > 0);
     TEST_ASSERT_EQUAL_UINT(n_entries - n_removed, hmap.size);
 
     for (unsigned int i = 0; i < n_entries; i++) {
         if (vals[i] & 1) {
-            TEST_ASSERT(!az_hash_map_exists(impl, &hmap, &keys[i]));
+            TEST_ASSERT(!az_hash_map_contains(&hmap, &AZInt32Klass.impl, &keys[i]));
         } else {
-            TEST_ASSERT(az_hash_map_exists(impl, &hmap, &keys[i]));
+            TEST_ASSERT(az_hash_map_contains(&hmap, &AZInt32Klass.impl, &keys[i]));
         }
     }
 
-    az_hash_map_clear(impl, &hmap);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_clear(&hmap));
     TEST_ASSERT_EQUAL_UINT(0, hmap.size);
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
-        TEST_ASSERT(!az_hash_map_exists(impl, &hmap, &keys[i]));
+        TEST_ASSERT(!az_hash_map_contains(&hmap, &AZInt32Klass.impl, &keys[i]));
     }
 
-    az_instance_finalize((const AZImplementation *) impl, &hmap);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap);
 }
 
 static void
-test_overwrite_remove_val(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, unsigned int n_entries)
+test_overwrite_remove_val(int32_t *keys, int32_t *vals, unsigned int n_entries)
 {
     AZHashMap hmap;
-    az_instance_init((const AZImplementation *) impl, &hmap);
+    hash_map_setup(&hmap, 31);
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
-        az_hash_map_insert(impl, &hmap, &keys[i], &vals[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &vals[i]));
     }
 
     TEST_ASSERT_EQUAL_UINT(NUM_ENTRIES, hmap.size);
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
         uint32_t new_val = vals[i] + 1000;
-        az_hash_map_insert(impl, &hmap, &keys[i], &new_val);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &new_val));
     }
 
     TEST_ASSERT_EQUAL_UINT(NUM_ENTRIES, hmap.size);
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
-        const int32_t *found = (const int32_t *) az_hash_map_lookup(impl, &hmap, &keys[i]);
+        const int32_t *found = (const int32_t *) az_hash_map_lookup(&hmap, &AZInt32Klass.impl, &keys[i]);
         TEST_ASSERT_NOT_NULL(found);
         TEST_ASSERT_EQUAL_INT32(vals[i] + 1000, *found);
     }
@@ -172,37 +148,37 @@ test_overwrite_remove_val(const AZHashMapImplementation *impl, int32_t *keys, in
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
         uint32_t new_val = vals[i] + 1000;
-        TEST_ASSERT(az_hash_map_exists_val(impl, &hmap, &new_val));
+        TEST_ASSERT(az_hash_map_contains_val(&hmap, &AZInt32Klass.impl, &new_val));
     }
 
     int32_t absent_val = -999999;
-    TEST_ASSERT(!az_hash_map_exists_val(impl, &hmap, &absent_val));
+    TEST_ASSERT(!az_hash_map_contains_val(&hmap, &AZInt32Klass.impl, &absent_val));
 
-    az_hash_map_clear(impl, &hmap);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_clear(&hmap));
     uint32_t new_val_0 = vals[0] + 1000;
-    TEST_ASSERT(!az_hash_map_exists_val(impl, &hmap, &new_val_0));
+    TEST_ASSERT(!az_hash_map_contains_val(&hmap, &AZInt32Klass.impl, &new_val_0));
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
-        az_hash_map_insert(impl, &hmap, &keys[i], &vals[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &vals[i]));
     }
 
     for (unsigned int i = 0; i < NUM_ENTRIES; i++) {
-        TEST_ASSERT(az_hash_map_exists_val(impl, &hmap, &vals[i]));
+        TEST_ASSERT(az_hash_map_contains_val(&hmap, &AZInt32Klass.impl, &vals[i]));
     }
 
-    az_hash_map_remove(impl, &hmap, &keys[0]);
-    TEST_ASSERT(!az_hash_map_exists_val(impl, &hmap, &vals[0]));
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_remove(&hmap, &AZInt32Klass.impl, &keys[0]));
+    TEST_ASSERT(!az_hash_map_contains_val(&hmap, &AZInt32Klass.impl, &vals[0]));
     for (unsigned int i = 1; i < NUM_ENTRIES; i++) {
-        TEST_ASSERT(az_hash_map_exists_val(impl, &hmap, &vals[i]));
+        TEST_ASSERT(az_hash_map_contains_val(&hmap, &AZInt32Klass.impl, &vals[i]));
     }
 
-    az_instance_finalize((const AZImplementation *) impl, &hmap);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap);
 }
 
 typedef struct { unsigned int count; unsigned int stop_at; } ForallCtx;
 
 static int
-count_pairs (const void *key, const void *val, void *data)
+count_pairs (const AZImplementation *key_impl, const void *key, const AZImplementation *val_impl, const void *val, void *data)
 {
     ForallCtx *ctx = (ForallCtx *) data;
     ctx->count += 1;
@@ -211,94 +187,96 @@ count_pairs (const void *key, const void *val, void *data)
 }
 
 static int
-fail_pairs (const void *key, const void *val, void *data)
+fail_pairs (const AZImplementation *key_impl, const void *key, const AZImplementation *val_impl, const void *val, void *data)
 {
     ((ForallCtx *) data)->count += 1;
     return AZ_NOT_FOUND;
 }
 
 static void
-test_forall(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, unsigned int n_entries)
+test_forall(int32_t *keys, int32_t *vals, unsigned int n_entries)
 {
     AZHashMap hmap;
-    az_instance_init((const AZImplementation *) impl, &hmap);
+    hash_map_setup(&hmap, 31);
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_map_insert(impl, &hmap, &keys[i], &vals[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &vals[i]));
     }
     /* Full iteration returns AZ_OK */
     ForallCtx ctx = { 0, 0 };
-    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_forall(impl, &hmap, count_pairs, &ctx));
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_forall(&hmap, count_pairs, &ctx));
     TEST_ASSERT_EQUAL_UINT(n_entries, ctx.count);
     /* Early stop echoes the token */
     ctx.count = 0;
     ctx.stop_at = 3;
-    TEST_ASSERT_EQUAL_INT(AZ_ITERATION_STOP, az_hash_map_forall(impl, &hmap, count_pairs, &ctx));
+    TEST_ASSERT_EQUAL_INT(AZ_ITERATION_STOP, az_hash_map_forall(&hmap, count_pairs, &ctx));
     TEST_ASSERT_EQUAL_UINT(3, ctx.count);
     /* Errors are propagated */
     ctx.count = 0;
-    TEST_ASSERT_EQUAL_INT(AZ_NOT_FOUND, az_hash_map_forall(impl, &hmap, fail_pairs, &ctx));
+    TEST_ASSERT_EQUAL_INT(AZ_NOT_FOUND, az_hash_map_forall(&hmap, fail_pairs, &ctx));
     TEST_ASSERT_EQUAL_UINT(1, ctx.count);
-    az_instance_finalize((const AZImplementation *) impl, &hmap);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap);
 }
 
 static void
-test_iterator(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, unsigned int n_entries)
+test_iterator(int32_t *keys, int32_t *vals, unsigned int n_entries)
 {
     AZHashMap hmap;
-    az_instance_init((const AZImplementation *) impl, &hmap);
-
+    hash_map_setup(&hmap, 31);
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_map_insert(impl, &hmap, &keys[i], &vals[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &vals[i]));
     }
 
-    const AZCollectionImplementation *coll = &impl->map_impl.collection_impl;
-    const AZMapImplementation *map = &impl->map_impl;
+    void *map_inst;
+    AZMapImplementation *map_impl = (AZMapImplementation *) az_instance_get_interface(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap, AZ_TYPE_MAP, &map_inst);
+    void *coll_inst = map_inst;
+    AZCollectionImplementation *coll_impl = (AZCollectionImplementation *) map_impl;
 
     unsigned int count = 0;
     AZValue iter;
-    const AZImplementation *iter_impl = az_collection_get_iterator(coll, (AZCollection *) &hmap, &iter);
+    const AZImplementation *iter_impl = az_collection_get_iterator(coll_impl, coll_inst, &iter);
     while (iter_impl) {
         AZValue val;
-        const AZImplementation *elem_impl = az_collection_get_element(coll, (AZCollection *) &hmap, &iter, &val, sizeof(AZValue));
+        const AZImplementation *elem_impl = az_collection_get_element(coll_impl, coll_inst, &iter, &val, sizeof(AZValue));
         TEST_ASSERT_NOT_NULL(elem_impl);
 
         AZValue kval;
-        const AZImplementation *key_ret = az_map_get_key(map, (AZMap *) &hmap, &iter, &kval, sizeof(AZValue));
+        const AZImplementation *key_ret = az_map_get_key(map_impl, map_inst, &iter, &kval, sizeof(AZValue));
         TEST_ASSERT_NOT_NULL(key_ret);
 
-        const int32_t *lookup_val = (const int32_t *) az_hash_map_lookup(impl, &hmap, &kval.int32_v);
+        const int32_t *lookup_val = (const int32_t *) az_hash_map_lookup(&hmap, &AZInt32Klass.impl, &kval.int32_v);
         TEST_ASSERT_NOT_NULL(lookup_val);
         TEST_ASSERT_EQUAL_INT32(val.int32_v, *lookup_val);
 
         count++;
-        iter_impl = az_collection_iterator_next(coll, (AZCollection *) &hmap, &iter);
+        iter_impl = az_collection_iterator_next(coll_impl, coll_inst, &iter);
     }
 
     TEST_ASSERT_EQUAL_UINT(n_entries, count);
 
-    az_hash_map_clear(impl, &hmap);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_clear(&hmap));
     TEST_ASSERT_EQUAL_UINT(0, hmap.size);
 
-    iter_impl = az_collection_get_iterator(coll, (AZCollection *) &hmap, &iter);
+    iter_impl = az_collection_get_iterator(coll_impl, coll_inst, &iter);
     TEST_ASSERT_NULL(iter_impl);
 
-    az_instance_finalize((const AZImplementation *) impl, &hmap);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap);
 }
 
 static void
-test_keyset(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, unsigned int n_entries)
+test_keyset(int32_t *keys, int32_t *vals, unsigned int n_entries)
 {
     AZHashMap hmap;
-    az_instance_init((const AZImplementation *) impl, &hmap);
+    hash_map_setup(&hmap, 31);
 
     for (unsigned int i = 0; i < n_entries; i++) {
-        az_hash_map_insert(impl, &hmap, &keys[i], &vals[i]);
+        TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &keys[i], &AZInt32Klass.impl, &vals[i]));
     }
 
-    const AZMapImplementation *map = &impl->map_impl;
+    void *map_inst;
+    AZMapImplementation *map_impl = (AZMapImplementation *) az_instance_get_interface(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap, AZ_TYPE_MAP, &map_inst);
 
     AZSet *keyset_inst;
-    const AZSetImplementation *keyset = az_map_get_keys(map, (AZMap *) &hmap, &keyset_inst);
+    const AZSetImplementation *keyset = az_map_get_keys(map_impl, map_inst, &keyset_inst);
     TEST_ASSERT_NOT_NULL(keyset);
 
     const AZCollectionImplementation *keyset_coll = &keyset->collection_impl;
@@ -313,7 +291,7 @@ test_keyset(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, u
         const AZImplementation *elem_impl = az_collection_get_element(keyset_coll, (AZCollection *) keyset_inst, &iter, &kval, sizeof(AZValue));
         TEST_ASSERT_NOT_NULL(elem_impl);
 
-        TEST_ASSERT(az_hash_map_exists(impl, &hmap, &kval.int32_v));
+        TEST_ASSERT(az_hash_map_contains(&hmap, &AZInt32Klass.impl, &kval.int32_v));
 
         count++;
         iter_impl = az_collection_iterator_next(keyset_coll, (AZCollection *) keyset_inst, &iter);
@@ -328,16 +306,33 @@ test_keyset(const AZHashMapImplementation *impl, int32_t *keys, int32_t *vals, u
     int32_t absent_key = -999999;
     TEST_ASSERT(!az_collection_contains(keyset_coll, (AZCollection *) keyset_inst, &AZInt32Klass.impl, &absent_key));
 
-    az_instance_finalize((const AZImplementation *) impl, &hmap);
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap);
+}
+
+static void
+test_type_rejection(void)
+{
+    AZHashMap hmap;
+    hash_map_setup(&hmap, 31);
+    int32_t key = 1, val = 2;
+    double wrong = 1.0;
+    /* Wrong key/value types are rejected */
+    TEST_ASSERT_EQUAL_INT(AZ_INVALID_TYPE, az_hash_map_insert(&hmap, &AZDoubleKlass.impl, &wrong, &AZInt32Klass.impl, &val));
+    TEST_ASSERT_EQUAL_INT(AZ_INVALID_TYPE, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &key, &AZDoubleKlass.impl, &wrong));
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_insert(&hmap, &AZInt32Klass.impl, &key, &AZInt32Klass.impl, &val));
+    TEST_ASSERT_EQUAL_INT(AZ_INVALID_TYPE, az_hash_map_remove(&hmap, &AZDoubleKlass.impl, &wrong));
+    TEST_ASSERT(!az_hash_map_contains(&hmap, &AZDoubleKlass.impl, &wrong));
+    TEST_ASSERT(NULL == az_hash_map_lookup(&hmap, &AZDoubleKlass.impl, &wrong));
+    TEST_ASSERT(!az_hash_map_contains_val(&hmap, &AZDoubleKlass.impl, &wrong));
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_hash_map_remove(&hmap, &AZInt32Klass.impl, &key));
+    TEST_ASSERT_EQUAL_INT(AZ_NOT_FOUND, az_hash_map_remove(&hmap, &AZInt32Klass.impl, &key));
+    az_instance_finalize(AZ_IMPL_FROM_TYPE(AZ_TYPE_HASH_MAP), &hmap);
 }
 
 void
 test_hash_map(void)
 {
     az_init();
-
-    AZHashMapImplementation impl = {};
-    hash_map_impl_setup(&impl, 31);
 
     int32_t keys[NUM_ENTRIES];
     int32_t vals[NUM_ENTRIES];
@@ -348,15 +343,16 @@ test_hash_map(void)
         vals[i] = (int32_t) rand();
     }
 
-    test_insert_remove(&impl, keys, vals, NUM_ENTRIES);
+    test_insert_remove(keys, vals, NUM_ENTRIES);
 
-    test_iterator(&impl, keys, vals, NUM_ENTRIES);
+    test_type_rejection();
+    test_iterator(keys, vals, NUM_ENTRIES);
 
-    test_forall(&impl, keys, vals, NUM_ENTRIES);
+    test_forall(keys, vals, NUM_ENTRIES);
 
-    test_keyset(&impl, keys, vals, NUM_ENTRIES);
+    test_keyset(keys, vals, NUM_ENTRIES);
 
-    test_insert_remove_all(&impl, keys, vals, NUM_ENTRIES);
+    test_insert_remove_all(keys, vals, NUM_ENTRIES);
 
-    test_overwrite_remove_val(&impl, keys, vals, NUM_ENTRIES);
+    test_overwrite_remove_val(keys, vals, NUM_ENTRIES);
 }

@@ -50,29 +50,16 @@ az_init_packed_value_class (void)
 	az_class_new_with_value(&AZPackedValueKlass);
 }
 
-void
+int
 az_packed_value_set(AZPackedValue *dst, const AZImplementation *impl, void *inst)
 {
+	/* Release the old content first; on failure the destination is left empty */
 	if (dst->impl && AZ_IMPL_IS_REFERENCE(dst->impl) && dst->v.reference) {
 		az_reference_unref ((AZReferenceClass *) dst->impl, dst->v.reference);
 	}
-	if (impl) {
-		az_value_set_raw(impl, &dst->v, inst);
-	}
-	dst->impl = impl;
-}
-
-int
-az_packed_value_set_autobox(AZPackedValue *dst, const AZImplementation *impl, void *inst)
-{
-	if (dst->impl && AZ_IMPL_IS_REFERENCE(dst->impl) && dst->v.reference) {
-		az_reference_unref ((AZReferenceClass *) dst->impl, dst->v.reference);
-	}
-	dst->impl = impl;
-	if (impl) {
-		return az_value_set(impl, &dst->impl, &dst->v, AZ_PACKED_VALUE_MAX_SIZE, inst);
-	}
-	return AZ_OK;
+	dst->impl = NULL;
+	/* Transparent with the 16-byte bound: values that do not fit are boxed */
+	return az_value_set(impl, &dst->impl, &dst->v, AZ_PACKED_VALUE_MAX_SIZE, inst);
 }
 
 void

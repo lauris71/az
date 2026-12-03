@@ -8,7 +8,6 @@
 */
 
 typedef struct _AZPackedValue AZPackedValue;
-typedef struct _AZPackedValue64 AZPackedValue64;
 
 #include <stdio.h>
 
@@ -24,8 +23,11 @@ extern "C" {
 
 /**
  * @brief A convenience structure that holds both an _AZImplementation and the value
- * 
- * As a plain _AZValue it can hold values of up to 16 bytes size.
+ *
+ * The value part is always a plain 16-byte _AZValue (the filler keeps it
+ * 16-byte aligned): content up to 16 bytes is stored directly and larger
+ * values are boxed transparently by the setters, so the 16-byte bound is
+ * enforced by construction.
  */
 struct _AZPackedValue {
 	const AZImplementation *impl;
@@ -36,32 +38,13 @@ struct _AZPackedValue {
 #define AZ_PACKED_VALUE_TYPE(v) AZ_IMPL_TYPE((v)->impl)
 
 /**
- * @brief An extension of _AZPackedValue for value size up to 64 bytes
- * 
+ * @brief Initialize a packed value to the given type
+ *
+ * Transparent: values that do not fit into the 16-byte value part are boxed
+ * (NULL impl initializes to untyped null).
  */
-struct _AZPackedValue64 {
-	union {
-		struct {
-			const AZImplementation* impl;
-			uint64_t filler;
-			AZValue64 v;
-		};
-		struct {
-			AZPackedValue packed_val;
-			uint8_t data[48];
-		};
-	};
-} ARIKKEI_ALIGN_16;
-
-static inline void
-az_packed_value_init(AZPackedValue *dst, const AZImplementation *impl)
-{
-	dst->impl = impl;
-	az_value_init_raw(impl, &dst->v);
-}
-
 static inline int
-az_packed_value_init_autobox(AZPackedValue *dst, const AZImplementation *impl)
+az_packed_value_init(AZPackedValue *dst, const AZImplementation *impl)
 {
 	return az_value_init(impl, &dst->impl, &dst->v, AZ_PACKED_VALUE_MAX_SIZE);
 }
@@ -75,30 +58,31 @@ az_packed_value_clear (AZPackedValue *val)
 	val->impl = NULL;
 }
 
-void az_packed_value_set(AZPackedValue *dst, const AZImplementation *impl, void *inst);
+/**
+ * @brief Set a packed value to a copy of the source instance, releasing the old content
+ *
+ * Transparent: content up to 16 bytes is stored in the value part and larger
+ * values are boxed, so the 16-byte bound is enforced. On failure (out of
+ * memory) the destination is left empty (untyped null).
+ *
+ * @param dst the destination value (previously initialized)
+ * @param impl the source implementation (NULL for untyped null)
+ * @param inst the source instance
+ * @return AZ_OK or an error code
+ */
+int az_packed_value_set(AZPackedValue *dst, const AZImplementation *impl, void *inst);
 
-static inline void
+static inline int
 az_packed_value_set_from_val(AZPackedValue *dst, const AZImplementation *impl, const AZValue *val)
 {
-	az_packed_value_set(dst, impl, az_value_get_inst_raw(impl, val));
+	const AZImplementation *src_impl;
+	void *src_inst = az_value_get_inst (impl, val, &src_impl);
+	return az_packed_value_set(dst, src_impl, src_inst);
 }
 
-static inline void az_packed_value_set_from_type(AZPackedValue *dst, unsigned int type, void *inst)
+static inline int az_packed_value_set_from_type(AZPackedValue *dst, unsigned int type, void *inst)
 {
-	az_packed_value_set(dst, AZ_IMPL_FROM_TYPE(type), inst);
-}
-
-int az_packed_value_set_autobox(AZPackedValue *dst, const AZImplementation *impl, void *inst);
-
-static inline void
-az_packed_value_set_from_val_autobox(AZPackedValue *dst, const AZImplementation *impl, const AZValue *val)
-{
-	az_packed_value_set_autobox(dst, impl, az_value_get_inst_raw(impl, val));
-}
-
-static inline void az_packed_value_set_from_type_autobox(AZPackedValue *dst, unsigned int type, void *inst)
-{
-	az_packed_value_set_autobox(dst, AZ_IMPL_FROM_TYPE(type), inst);
+	return az_packed_value_set(dst, type ? AZ_IMPL_FROM_TYPE(type) : NULL, inst);
 }
 
 /**
@@ -255,10 +239,10 @@ az_packed_value_transfer_string (AZPackedValue *value, AZString *str)
  */
 AZConversionResult az_packed_value_convert (AZPackedValue *dst, const AZImplementation *from_impl, const AZValue *from_val, unsigned int to_type, AZConversionType conversion_type);
 
-static inline void
+static inline int
 az_packed_value_set_from_type_value (AZPackedValue *dst, unsigned int type, const AZValue *val)
 {
-	az_packed_value_set_from_val(dst, AZ_IMPL_FROM_TYPE(type), val);
+	return az_packed_value_set_from_val(dst, type ? AZ_IMPL_FROM_TYPE(type) : NULL, val);
 }
 
 #define az_packed_value_set_from_impl_value az_packed_value_set_from_val

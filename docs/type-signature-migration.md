@@ -1,6 +1,6 @@
 # Migration plan: hybrid type/signature system
 
-Status: analysis/plan (2026-11-10, phased plan revised 2026-11-27). Phases 0-1 are implemented.
+Status: analysis/plan (2026-11-10, phased plan revised 2026-11-27). Phases 0-1 implemented; Phase 2 largely implemented 2026-11-28 (machinery + the `is_a` lattice walk; see the Phase 2 remaining checklist).
 
 ## 1. Goal
 
@@ -362,14 +362,26 @@ narrowed-contract variant rejected); `az_signature_from_type` (pointer-array
 reverse map — flat node copies truncate the flexible `params[]`),
 `az_type_get_head_class`; `az_type_is_valid` branches per region;
 registration asserts plain typecodes.
-*Remainder: generic-head interning entry (`az_signature_get_type(head,
-n_params, params, sig_flags)` — today only the function-head constructor
-exists) and the table-size stats counter.*
+*Remainder: table-size stats counter only (the generic-head interning entry
+`az_signature_get_type(head, n_params, params, sig_flags)` landed
+2026-11-28; the function constructors are thin frontends over it).*
 *Exit: can mint and inspect `list<int32>`; nothing consumes it yet.*
 
 **Phase 2 — the lattice. CRUCIAL — without it the system is broken.**
 `map<string,int32>` **must be** `collection<int32>`; nothing else matters
 until this holds.
+*Status (2026-11-28): the machinery bullets below are landed — `AZClassGenerics`
++ `generic_idx`/`az_generics[]`/`az_register_generics`, construction-memcpy
+`generic_idx = 0` reset, `signature_parent_type` resolving `parent_param_map`
+(bottom-up recursive interning before the child's dict lock), both tables
+carrying `{ptr, parent_type, head_type}` behind lock-free single-allocation
+snapshots with `az_type_get_parent_type` as one region-switched read. The
+two-phase `is_a` walk landed the same day (four cases; the raw-type rule is
+subsumed; `head(mapped_parent) == raw_parent` asserted at interning under
+`AZ_SAFETY_CHECKS`; `tests/lattice.c` covers the exit criterion). Partial: the
+`get_parent_sig` escape hatch is declared but not consulted (only needed for
+computed mappings such as `collection<optional<T>>`). Still open: `implements`
+interface routing, `is_assignable_to` unification, recursive `to_string`.*
 - **Parameterized parent resolution** (decided 2026-11-28): non-virtual
   mapping data, resolved by the interning engine; flag-gated class virtual
   as the escape hatch (same pattern as the §6 assignability virtual).
@@ -436,6 +448,21 @@ until this holds.
   `az_type_is_assignable_to` unification. Variance stays out (invariant
   component matching is correct; covariance is Phase 3 refinement).
 - Recursive `to_string` (`list<int32>`).
+*Remaining (next steps, in order):*
+1. ~~*Two-phase `is_a` walk + four cases*~~ **Done 2026-11-28** — `az_type_is_a`
+   two-phase closure walk in `az/types.c` (`az_type_get_head_type` added), the
+   `head(mapped_parent) == raw_parent` assert in `az/signature.c`, `lattice`
+   suite in `tests/lattice.c` (exit criterion + plain-behavior regression).
+2. *`az_type_implements` through mapped interface typecodes* — consumes
+   `iface_maps`/`iface_map_off` (resolve through the declaring class's blob;
+   parent-class map copies merge with `ifaces_all`) + interface-map category
+   tests (lazy init, inheritance copies).
+3. *`az_type_is_assignable_to` unification* — invariant component matching
+   over the lattice; variance stays out until Phase 3.
+4. *Recursive `to_string`* — signature params print as signatures
+   (`list<int32>`, nested `function` params), not as head-class names.
+5. *Phase 1 remainder*: table-size stats counter (entries used per table at
+   dump time).
 *Exit: `is_a(map<string,int32>, collection<int32>)` true;
 `is_a(map<string,int32>, collection<string>)` false;
 `is_a(map<string,int32>, map)` true; `implements(map<string,int32>,
@@ -445,8 +472,12 @@ collection<int32>)` true (interface case); plain-type behavior unchanged.*
 §8 collections cleanup (params moved from implementations to instances);
 runtime conformance: function argument conversion and **writable property
 stores** route through `az_type_is_assignable_to`; `az_instance_get_signature`
-answers the instance's parameterized type; variance declarations on generic
-definitions + the assignability virtual (target-class dispatch).
+answers the instance's parameterized type (the hook landed 2026-11-28 with
+the Phase 2 machinery — `AZClassGenerics::get_signature` +
+`az_function_generics_idx`, verified on function instances; a real
+parameterized class is still needed to exercise it end-to-end); variance
+declarations on generic definitions + the assignability virtual (target-class
+dispatch).
 *Soundness gate: until property substitution (Phase 4) lands, generic
 classes must not declare writable parameterized properties, or must
 runtime-check stores — the loose-typed write is the one hole.*

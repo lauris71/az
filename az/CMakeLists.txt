@@ -13,6 +13,7 @@ set(AZ_HEADERS
 	function-native.h
 	function-value.h
 	function.h
+	hash.h
 	instance.h
 	interface.h
 	object.h
@@ -41,6 +42,7 @@ set(AZ_SOURCES
 	function-native.c
 	function-value.c
 	function.c
+	hash.c
 	interface.c
 	instance.c
 	object.c

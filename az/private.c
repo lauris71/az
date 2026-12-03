@@ -100,6 +100,13 @@ struct _AZTypeDescriptor {
 	uint32_t constructing;
 };
 
+/*
+ * The initial table capacity. The static initial table is the wrapper itself:
+ * its inline array is sized to the real capacity (slots[1] would make reads at
+ * idx > 0 formally undefined and lets aggressive compilers fold bounds away).
+ */
+#define AZ_TYPE_INITIAL_SIZE (AZ_NUM_BASE_TYPES + 32)
+
 #if defined(AZ_GLOBALS_STATIC)
 	static mtx_t mutex;
 	/* The storage matches the AZTypeTable layout: header + inline slots */
@@ -119,8 +126,8 @@ struct _AZTypeDescriptor {
 	static struct {
 		uint32_t n_allocated;
 		uint32_t _reserved;
-		AZTypeTableEntry slots[1];
-	} az_static_table = { 0, 0 };
+		AZTypeTableEntry slots[AZ_TYPE_INITIAL_SIZE];
+	} az_static_table = { AZ_TYPE_INITIAL_SIZE, 0 };
 	unsigned int az_num_types = 0;
 	#define REGISTRY_LOCK()
 	#define REGISTRY_UNLOCK()
@@ -129,8 +136,8 @@ struct _AZTypeDescriptor {
 	static struct {
 		uint32_t n_allocated;
 		uint32_t _reserved;
-		AZTypeTableEntry slots[1];
-	} az_static_table = { 0, 0 };
+		AZTypeTableEntry slots[AZ_TYPE_INITIAL_SIZE];
+	} az_static_table = { AZ_TYPE_INITIAL_SIZE, 0 };
 	static unsigned int az_num_types = 0;
 	#define REGISTRY_LOCK() mtx_lock(&mutex)
 	#define REGISTRY_UNLOCK() mtx_unlock(&mutex)
@@ -151,10 +158,10 @@ static void
 table_grow (void)
 {
 	AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_relaxed);
-	unsigned int new_allocated = tbl->n_allocated ? tbl->n_allocated * 2 : AZ_NUM_BASE_TYPES + 32;
+	unsigned int new_allocated = tbl->n_allocated * 2;
 	AZTypeTable *new_tbl = (AZTypeTable *) calloc (1, sizeof (AZTypeTable) + new_allocated * sizeof (AZTypeTableEntry));
 	new_tbl->n_allocated = new_allocated;
-	if (tbl->n_allocated) memcpy (new_tbl->slots, tbl->slots, tbl->n_allocated * sizeof (AZTypeTableEntry));
+	memcpy (new_tbl->slots, tbl->slots, tbl->n_allocated * sizeof (AZTypeTableEntry));
 	/* Release: an acquire reader either sees the old snapshot or the new table */
 	atomic_store_explicit (&az_type_table, new_tbl, memory_order_release);
 	if (tbl != AZ_INITIAL_TABLE) {
@@ -208,12 +215,9 @@ az_globals_init (void)
 	/* Fixed-length array is zero-initialized statically */
 	mtx_init(&mutex, mtx_plain | mtx_recursive);
 #elif defined(AZ_GLOBALS_SINGLE_THREAD)
-	/* Installs the first table (slots have to be empty: NULL klass = not registered) */
-	ensure_type();
+	/* The static initial table is already installed (slots empty: NULL klass = not registered) */
 #elif defined(AZ_GLOBALS_MULTI_THREAD)
 	mtx_init(&mutex, mtx_plain | mtx_recursive);
-	/* Installs the first table */
-	ensure_type();
 #endif
 
 	az_num_types = AZ_NUM_BASE_TYPES;
