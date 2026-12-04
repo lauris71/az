@@ -20,6 +20,7 @@
 #include <az/interface.h>
 #include <az/primitives.h>
 #include <az/private.h>
+#include <az/signature.h>
 #include <az/boxed-interface.h>
 #include <az/packed-value.h>
 #include <az/field.h>
@@ -123,6 +124,66 @@ az_type_is_a (unsigned int type, unsigned int to_type)
 	}
 }
 
+/*
+ * Mapped interface routing (Phase 2): enumerate the interface entry views of
+ * klass parameterized by the actual query parameters.
+ *
+ * Interface maps (AZClassGenerics::iface_maps) give each self interface
+ * entry's parameterization as indices into the class's own params (the
+ * parent_param_map convention). The entries of a parameterized interface
+ * compose through the interface class's own maps and inherited entries
+ * through parent_param_map, so maps always resolve through the declaring
+ * class's blob. The walk visits self entries and recurses into the declared
+ * interface classes and the parent class - it does not depend on the
+ * ifaces_all layout.
+ */
+static unsigned int
+foreach_iface_view (const AZClass *klass, const uint32_t *params, unsigned int n_params,
+	unsigned int (*cb) (uint32_t view_type, void *data), void *data)
+{
+	const AZClassGenerics *g = (klass->generic_idx) ? az_generics[klass->generic_idx] : NULL;
+	const AZIFEntry *self = az_class_ifaces_self (klass);
+	for (uint16_t i = 0; i < klass->n_ifaces_self; i++) {
+		if (!self[i].type) continue;
+		const AZClass *iface_class = AZ_CLASS_FROM_TYPE (self[i].type);
+		const AZClassGenerics *ig = (iface_class->generic_idx) ? az_generics[iface_class->generic_idx] : NULL;
+		uint32_t ibuf[256];
+		unsigned int n_iparams = 0;
+		const uint32_t *iparams = NULL;
+		if (g && params && n_params == g->n_params && ig && ig->n_params &&
+			g->iface_maps && g->iface_map_off && g->iface_map_off[i] != AZ_IFACE_MAP_NONE) {
+			const uint8_t *map = g->iface_maps + g->iface_map_off[i];
+			n_iparams = ig->n_params;
+			for (unsigned int k = 0; k < n_iparams; k++) ibuf[k] = params[map[k]];
+			iparams = ibuf;
+		}
+		uint32_t entry_type = iparams ? az_signature_get_type (self[i].type, n_iparams, iparams, 0) : self[i].type;
+		if (cb (entry_type, data)) return 1;
+		/* The interface's own entries (embedded sub-interfaces) compose through its maps */
+		if (foreach_iface_view (iface_class, iparams, n_iparams, cb, data)) return 1;
+	}
+	/* Inherited declarations compose through parent_param_map */
+	if (klass->parent) {
+		uint32_t pbuf[256];
+		unsigned int n_pparams = 0;
+		const uint32_t *pparams = NULL;
+		if (g && params && n_params == g->n_params && g->parent_param_map && g->parent_map_len) {
+			n_pparams = g->parent_map_len;
+			for (unsigned int k = 0; k < n_pparams; k++) pbuf[k] = params[g->parent_param_map[k]];
+			pparams = pbuf;
+		}
+		if (foreach_iface_view (klass->parent, pparams, n_pparams, cb, data)) return 1;
+	}
+	return 0;
+}
+
+static unsigned int
+match_iface_cb (uint32_t view_type, void *data)
+{
+	unsigned int to_type = *(unsigned int *) data;
+	return (view_type == to_type) || az_type_is_a (view_type, to_type);
+}
+
 unsigned int
 az_type_implements (unsigned int type, unsigned int to_type)
 {
@@ -134,7 +195,111 @@ az_type_implements (unsigned int type, unsigned int to_type)
 	arikkei_return_val_if_fail (AZ_TYPE_IS_INTERFACE(to_type), 0);
 #endif
 	if (!type) return 0;
+	if (AZ_TYPE_IS_SIGNATURE (type)) {
+		/* Mapped interface routing: the class's interface entries parameterized
+		 * by the signature's parameters, then the raw-type rule */
+		const AZSignature *sig = az_signature_from_type (type);
+		if (foreach_iface_view (az_type_get_head_class (type), sig->params, sig->n_params, match_iface_cb, &to_type)) return 1;
+		return az_type_is_a (type, to_type);
+	}
 	return az_instance_get_interface (&AZ_CLASS_FROM_TYPE(type)->impl, NULL, to_type, NULL) != NULL;
+}
+
+/*
+ * Assignability (typing semantics): dispatched once per (from, to) pair on
+ * the target's class (the target defines what it accepts). The structural
+ * worker finds the from-type's view at the target's head (the mapped-parent
+ * chain, then the parameterized interface entries) and checks the components
+ * under the requested variance; component recursion goes through the public
+ * entry so nested custom rules are consulted at every level.
+ */
+
+enum { AZ_VARIANCE_INVARIANT, AZ_VARIANCE_COVARIANT, AZ_VARIANCE_CONTRAVARIANT };
+
+typedef struct {
+	unsigned int to_type;
+	unsigned int to_head;
+	const AZSignature *ts;
+	unsigned int variance;
+} AssignCheck;
+
+static unsigned int
+assignable_components (const AZSignature *vs, const AssignCheck *chk)
+{
+	if (vs->n_params != chk->ts->n_params) return 0;
+	for (unsigned int i = 0; i < vs->n_params; i++) {
+		unsigned int ok;
+		if (chk->variance == AZ_VARIANCE_COVARIANT) {
+			ok = az_type_is_assignable_to (vs->params[i], chk->ts->params[i]);
+		} else if (chk->variance == AZ_VARIANCE_CONTRAVARIANT) {
+			ok = az_type_is_assignable_to (chk->ts->params[i], vs->params[i]);
+		} else {
+			/* Invariant: exactly the same, or mutually assignable so nested
+			 * custom rules are consulted */
+			ok = (vs->params[i] == chk->ts->params[i]) ||
+				(az_type_is_assignable_to (vs->params[i], chk->ts->params[i]) &&
+				 az_type_is_assignable_to (chk->ts->params[i], vs->params[i]));
+		}
+		if (!ok) return 0;
+	}
+	return 1;
+}
+
+static unsigned int
+assignable_chain_check (uint32_t v, const AssignCheck *chk)
+{
+	/* A view and everything below it in its own mapped-parent chain */
+	for (; v; v = az_type_get_parent_type (v)) {
+		if (az_type_get_head_type (v) == chk->to_head) {
+			const AZSignature *vs = az_signature_from_type (v);
+			if (vs && assignable_components (vs, chk)) return 1;
+		}
+		if (!AZ_TYPE_IS_SIGNATURE (v)) break;
+	}
+	return 0;
+}
+
+static unsigned int
+assignable_view_cb (uint32_t view_type, void *data)
+{
+	return assignable_chain_check (view_type, (const AssignCheck *) data);
+}
+
+static unsigned int
+assignable_structural (unsigned int from, unsigned int to, unsigned int variance)
+{
+	if (from == to) return 1;
+	if (!AZ_TYPE_IS_SIGNATURE (to)) {
+		if (az_type_is_a (from, to)) return 1;
+		return AZ_TYPE_IS_INTERFACE (to) && az_type_implements (from, to);
+	}
+	if (!AZ_TYPE_IS_SIGNATURE (from)) return 0;
+	AssignCheck chk = { to, az_type_get_head_type (to), az_signature_from_type (to), variance };
+	/* Views of `from` at the target's head: the mapped-parent chain */
+	if (assignable_chain_check (from, &chk)) return 1;
+	/* then the parameterized interface entries (each with its own chain) */
+	const AZSignature *fs = az_signature_from_type (from);
+	if (foreach_iface_view (az_type_get_head_class (from), fs->params, fs->n_params, assignable_view_cb, &chk)) return 1;
+	/* Interface targets also accept implementers */
+	return AZ_TYPE_IS_INTERFACE (to) && az_type_implements (from, to);
+}
+
+unsigned int
+az_assignable_invariant (const AZClass *klass, unsigned int from, unsigned int to)
+{
+	return assignable_structural (from, to, AZ_VARIANCE_INVARIANT);
+}
+
+unsigned int
+az_assignable_covariant (const AZClass *klass, unsigned int from, unsigned int to)
+{
+	return assignable_structural (from, to, AZ_VARIANCE_COVARIANT);
+}
+
+unsigned int
+az_assignable_contravariant (const AZClass *klass, unsigned int from, unsigned int to)
+{
+	return assignable_structural (from, to, AZ_VARIANCE_CONTRAVARIANT);
 }
 
 unsigned int
@@ -150,12 +315,13 @@ az_type_is_assignable_to (unsigned int type, unsigned int to_type)
 		if (to_type == AZ_TYPE_ANY) return 1;
 		/* None can be assigned to blocks */
 		if (AZ_TYPE_IS_BLOCK(to_type)) return 1;
+		return 0;
 	}
-	if (az_type_is_a (type, to_type)) return 1;
-	if (AZ_TYPE_IS_INTERFACE(to_type)) {
-		return az_type_implements (type, to_type);
-	}
-	return 0;
+	if (type == to_type) return 1;
+	/* Dispatch on the target's class (the target defines what it accepts) */
+	const AZClass *to_class = AZ_TYPE_IS_SIGNATURE (to_type) ? az_type_get_head_class (to_type) : AZ_CLASS_FROM_TYPE (to_type);
+	if (AZ_CLASS_HAS_ASSIGNABLE (to_class) && to_class->assignable) return to_class->assignable (to_class, type, to_type);
+	return az_assignable_invariant (to_class, type, to_type);
 }
 
 AZClass *

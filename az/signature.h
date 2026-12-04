@@ -64,12 +64,40 @@ struct _AZSignature {
  * share one node and one typecode.
  *
  * @param head the plain typecode of the signature head
- * @param n_params the number of head parameters (<= 255)
+ * @param n_params the number of head parameters (<= 255); must equal the
+ *        head's declared parameter count (AZClassGenerics::n_params, 0 when
+ *        the head is not parameterizable) - the function head is the
+ *        variable-arity unchecked path
  * @param params the head parameter typecodes (may contain signature typecodes)
  * @param sig_flags the signature flags (AZSignatureFlags)
  * @return the signature typecode, or 0 on error
  */
 uint32_t az_signature_get_type (unsigned int head, unsigned int n_params, const uint32_t *params, unsigned int sig_flags);
+
+/**
+ * @brief Format a signature into a human-readable form
+ *
+ * Two shapes: the function head prints as
+ * function(arg1, arg2, tail...) ret - the varargs dots attach to the last
+ * (varargs) argument and there is no arrow (azo uses '=>' to designate a
+ * function body) - every other head as head_name<p1, p2, ...>. Parameter
+ * types print recursively through this function, so signature parameters
+ * keep their parameterization.
+ *
+ * @param sig the signature node
+ * @param d the destination buffer (may be NULL, nothing is written then)
+ * @param d_len the destination buffer size
+ * @return the required length of the string (excluding the terminating '\0',
+ *         may be bigger than d_len)
+ */
+int64_t az_signature_to_string (const AZSignature *sig, uint8_t *d, uint64_t d_len);
+
+/**
+ * @brief Number of entries used in the signature table (stats counter)
+ *
+ * The per-table companion of az_type_get_count.
+ */
+unsigned int az_signature_get_count (void);
 
 const AZFunctionSignature* az_function_signature_new(unsigned int flags, unsigned int ret_type, unsigned int n_args, const unsigned int arg_types[]);
 const AZFunctionSignature *az_function_signature_new_va(unsigned int flags, unsigned int ret_type, unsigned int n_args, ...);

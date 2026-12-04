@@ -78,47 +78,68 @@ static ArikkeiDict sig_dict = {
 };
 
 static int64_t
+type_to_string (unsigned int type, uint8_t *d, uint64_t d_len)
+{
+	if (AZ_TYPE_IS_SIGNATURE (type)) {
+		const AZSignature *sig = az_signature_from_type (type);
+		if (sig) return az_signature_to_string (sig, d, d_len);
+		return 0;
+	}
+	return arikkei_strncpy (d, d_len, (type) ? AZ_CLASS_FROM_TYPE (type)->name : (const uint8_t *) "void");
+}
+
+int64_t
+az_signature_to_string (const AZSignature *sig, uint8_t *d, uint64_t d_len)
+{
+	/* Nothing is written when destination is NULL */
+	if (!d) d_len = 0;
+	uint64_t len = 0, l = 0;
+	len += arikkei_strncpy (d + l, d_len - l, AZ_CLASS_FROM_TYPE (sig->head_type)->name);
+	l = (len <= d_len) ? len : d_len;
+	if (sig->head_type == AZ_TYPE_FUNCTION) {
+		/* function(arg1, arg2, tail...) ret */
+		len += arikkei_strncpy (d + l, d_len - l, (const uint8_t *) "(");
+		l = (len <= d_len) ? len : d_len;
+		unsigned int n_args = AZ_SIGNATURE_N_ARGS (sig);
+		for (unsigned int i = 0; i < n_args; i++) {
+			if (i > 0) {
+				len += arikkei_strncpy (d + l, d_len - l, (const uint8_t *) ", ");
+				l = (len <= d_len) ? len : d_len;
+			}
+			len += type_to_string (AZ_SIGNATURE_ARG_TYPE (sig, i), d + l, d_len - l);
+			l = (len <= d_len) ? len : d_len;
+			if (AZ_SIGNATURE_IS_VA_ARGS (sig) && (i == n_args - 1)) {
+				len += arikkei_strncpy (d + l, d_len - l, (const uint8_t *) "...");
+				l = (len <= d_len) ? len : d_len;
+			}
+		}
+		len += arikkei_strncpy (d + l, d_len - l, (const uint8_t *) ") ");
+		l = (len <= d_len) ? len : d_len;
+		len += type_to_string (AZ_SIGNATURE_RET_TYPE (sig), d + l, d_len - l);
+	} else {
+		/* head_name<p1, p2> */
+		if (sig->n_params) {
+			len += arikkei_strncpy (d + l, d_len - l, (const uint8_t *) "<");
+			l = (len <= d_len) ? len : d_len;
+			for (unsigned int i = 0; i < sig->n_params; i++) {
+				if (i > 0) {
+					len += arikkei_strncpy (d + l, d_len - l, (const uint8_t *) ", ");
+					l = (len <= d_len) ? len : d_len;
+				}
+				len += type_to_string (sig->params[i], d + l, d_len - l);
+				l = (len <= d_len) ? len : d_len;
+			}
+			len += arikkei_strncpy (d + l, d_len - l, (const uint8_t *) ">");
+		}
+	}
+	if (d && (len < d_len)) d[len] = 0;
+	return (int64_t) len;
+}
+
+static int64_t
 function_signature_to_string(const AZImplementation *impl, void *inst, uint8_t *d, uint64_t d_len)
 {
-	AZFunctionSignature *sig = (AZFunctionSignature *) inst;
-	if (!d) d_len = 0;
-	unsigned int len = 0, l = 0;
-	len += arikkei_strncpy(d + l, d_len - l, (const uint8_t *) "(");
-	l = (len <= d_len) ? len : d_len;
-	for (unsigned int i = 0; i < AZ_SIGNATURE_N_FIXED_ARGS(sig); i++) {
-		if (i > 0) {
-			len += arikkei_strncpy(d + l, d_len - l, (const uint8_t *) ", ");
-			l = (len <= d_len) ? len : d_len;
-		}
-		unsigned int type = AZ_SIGNATURE_ARG_TYPE(sig, i);
-		if (type) {
-			AZClass *klass = AZ_CLASS_FROM_TYPE(type);
-			len += arikkei_strncpy(d + l, d_len - l, klass->name);
-		} else {
-			len += arikkei_strncpy(d + l, d_len - l, (const uint8_t *) "void");
-		}
-		l = (len <= d_len) ? len : d_len;
-	}
-	if (AZ_SIGNATURE_IS_VA_ARGS(sig)) {
-		if (AZ_SIGNATURE_N_FIXED_ARGS(sig)) {
-			len += arikkei_strncpy(d + l, d_len - l, (const uint8_t *) ", ");
-			l = (len <= d_len) ? len : d_len;
-		}
-		len += arikkei_strncpy(d + l, d_len - l, (const uint8_t *) "...");
-		l = (len <= d_len) ? len : d_len;
-		AZClass *klass = AZ_CLASS_FROM_TYPE(AZ_SIGNATURE_VA_ARG_TYPE(sig));
-		len += arikkei_strncpy(d + l, d_len - l, klass->name);
-		l = (len <= d_len) ? len : d_len;
-	}
-	len += arikkei_strncpy(d + l, d_len - l, (const uint8_t *) ") => ");
-	l = (len <= d_len) ? len : d_len;
-	if (AZ_SIGNATURE_RET_TYPE(sig)) {
-		AZClass *klass = AZ_CLASS_FROM_TYPE(AZ_SIGNATURE_RET_TYPE(sig));
-		len += arikkei_strncpy(d + l, d_len - l, klass->name);
-	} else {
-		len += arikkei_strncpy(d + l, d_len - l, (const uint8_t *) "void");
-	}
-	return len;
+	return az_signature_to_string ((const AZSignature *) inst, d, d_len);
 }
 
 AZ_CLASS_ALIGN AZClass AZSignatureKlass = {
@@ -223,6 +244,18 @@ signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t 
 static AZFunctionSignature *
 signature_new_from_template(const AZFunctionSignature *sig)
 {
+	/*
+	 * Fixed-arity check at the interning choke point (every interned node
+	 * passes through here, so the dict hash/equal stay purely structural).
+	 * The declared arity is the head's AZClassGenerics::n_params (0 = not
+	 * parameterizable); the function head is the variable-arity unchecked
+	 * path (ret + optional this + args).
+	 */
+	if (sig->head_type != AZ_TYPE_FUNCTION) {
+		const AZClass *klass = AZ_CLASS_FROM_TYPE (sig->head_type);
+		const AZClassGenerics *generics = az_class_generics (klass);
+		arikkei_return_val_if_fail (sig->n_params == (generics ? generics->n_params : 0), NULL);
+	}
     /* Recursive interning (mapped parents) happens outside the lock */
     uint32_t parent_type = signature_parent_type (sig->head_type, sig->n_params, sig->params);
     AZ_SIGNATURE_LOCK();
@@ -287,6 +320,15 @@ az_signature_from_type (unsigned int type)
 	const AZSignature *sig = (idx < tbl->n_allocated) ? tbl->slots[idx].sig : NULL;
 	AZ_SIGNATURE_UNLOCK();
 	return sig;
+}
+
+unsigned int
+az_signature_get_count (void)
+{
+	AZ_SIGNATURE_LOCK();
+	unsigned int count = n_signatures;
+	AZ_SIGNATURE_UNLOCK();
+	return count;
 }
 
 AZClass *

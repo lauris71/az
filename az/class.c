@@ -266,6 +266,7 @@ az_class_post_init (AZClass *klass)
 		klass->impl.flags |= AZ_FLAG_HAS_INSTANCE_INIT;
 	}
 	if (klass->instance_finalize) klass->impl.flags |= AZ_FLAG_HAS_INSTANCE_FINALIZE;
+	if (klass->assignable) klass->impl.flags |= AZ_FLAG_ASSIGNABLE;
 	for (i = 0; i < klass->n_ifaces_self; i++) {
 		const AZIFEntry *ifentry = az_class_iface_self (klass, i);
 		/* az_type_reserve sets CONSTRUCT for interfaces needing (de)construction */

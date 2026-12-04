@@ -177,6 +177,14 @@ uint32_t az_type_get_head_type (unsigned int type);
 /* Slow path: locked lookup, constructs the class on demand */
 AZClass *az_type_get_class (unsigned int type);
 
+/**
+ * @brief Number of entries used in the type table (stats counter)
+ *
+ * Together with az_signature_get_count this watches interning growth (bounded
+ * by distinct shapes; a REPL/JIT loop is the only realistic growth source).
+ */
+unsigned int az_type_get_count (void);
+
 /*
  * Lock-free fast path
  *
@@ -311,17 +319,42 @@ unsigned int az_type_is_a (unsigned int type, unsigned int to_type);
 unsigned int az_type_implements (unsigned int type, unsigned int to_type);
 /** @ingroup types
  * @brief Checks whether a value of certain type can be assigned to a variable of given type
- * 
+ *
  * True if:
  * - type is to_type
  * - type implements to_type
  * - type is NONE and to_type is ANY or BLOCK
- * 
+ * - for signature types: the head lattice plus the per-component check under
+ *   the target head's declared variance
+ *
+ * Dispatched once per (from, to) pair on the target's class (the target
+ * defines what it accepts): AZ_CLASS_HAS_ASSIGNABLE set runs AZClass::assignable
+ * (a custom rule or one of the stock variance workers below), clear runs the
+ * structural default (az_assignable_invariant).
+ *
  * @param type the type that is checked
  * @param to_type the type of variable to be tested against
  * @return 1 if type can be assigned, 0 if not or if either type is invalid
  */
 unsigned int az_type_is_assignable_to (unsigned int type, unsigned int to_type);
+
+/**
+ * @brief Stock assignability worker: invariant parameters (the structural default)
+ *
+ * Signature components must match exactly (or be mutually assignable, so
+ * nested custom rules are consulted). Selectable as a class rule like the
+ * other stocks; az_type_is_assignable_to falls back to it when the target
+ * class has no rule of its own.
+ */
+unsigned int az_assignable_invariant (const AZClass *klass, unsigned int from, unsigned int to);
+/**
+ * @brief Stock assignability worker: covariant parameters (read-only views)
+ */
+unsigned int az_assignable_covariant (const AZClass *klass, unsigned int from, unsigned int to);
+/**
+ * @brief Stock assignability worker: contravariant parameters (write-only views)
+ */
+unsigned int az_assignable_contravariant (const AZClass *klass, unsigned int from, unsigned int to);
 
 #ifdef __cplusplus
 };

@@ -62,6 +62,7 @@ void test_hash_set(void);
 void test_call_native();
 void test_signature();
 void test_lattice();
+void test_generics();
 void test_hash();
 void test_io(void);
 void test_interface();
@@ -99,6 +100,8 @@ main(int argc, const char *argv[])
             RUN_TEST(test_signature);
         } else if (!strcmp(argv[i], "lattice")) {
             RUN_TEST(test_lattice);
+        } else if (!strcmp(argv[i], "generics")) {
+            RUN_TEST(test_generics);
         } else if (!strcmp(argv[i], "hash")) {
             RUN_TEST(test_hash);
         } else if (!strcmp(argv[i], "object-list")) {

@@ -9,6 +9,7 @@ add_executable(az_test
     call-native.c
     signature.c
     lattice.c
+    generics.c
     hash.c
     array-list.c
     io.c
@@ -35,6 +36,7 @@ add_test(NAME array COMMAND az_test array)
 add_test(NAME call-native COMMAND az_test call-native)
 add_test(NAME signature COMMAND az_test signature)
 add_test(NAME lattice COMMAND az_test lattice)
+add_test(NAME generics COMMAND az_test generics)
 add_test(NAME hash COMMAND az_test hash)
 add_test(NAME object-list COMMAND az_test object-list)
 add_test(NAME hash-map COMMAND az_test hash-map)

@@ -293,12 +293,24 @@ enum AZTypeFlags {
  * NOT propagated to subclasses.
  */
 #define AZ_FLAG_VARIABLE_SIZE 0x4000
+/**
+ * @brief The class has a custom assignability rule (AZClass::assignable)
+ *
+ * Set by az_class_post_init when the virtual is non-NULL. az_type_is_assignable_to
+ * dispatches on the target's class: flag clear -> the structural default worker
+ * (nominal is_a + invariant per-component walk), set -> the class's own rule
+ * (a custom worker or one of the stock variance workers).
+ *
+ * NOT propagated verbatim (like the other computed flags; the virtual itself is
+ * inherited unless the subclass sets its own).
+ */
+#define AZ_FLAG_ASSIGNABLE 0x8000
 
 /* Masks for "has any init/finalize work" (single test against class flags) */
 #define AZ_INIT_WORK_MASK (AZ_FLAG_HAS_DEFAULT | AZ_FLAG_HAS_INSTANCE_INIT | AZ_FLAG_HAS_IFACE_CONSTRUCT | AZ_FLAG_PARENT_CONSTRUCT)
 #define AZ_FINALIZE_WORK_MASK (AZ_FLAG_HAS_INSTANCE_FINALIZE | AZ_FLAG_HAS_IFACE_CONSTRUCT | AZ_FLAG_PARENT_FINALIZE)
 /* The flags computed by az_class_post_init (masked off in az_class_new) */
-#define AZ_COMPUTED_FLAG_MASK (AZ_FLAG_HAS_INSTANCE_INIT | AZ_FLAG_HAS_INSTANCE_FINALIZE | AZ_FLAG_HAS_IFACE_CONSTRUCT | AZ_FLAG_PARENT_CONSTRUCT | AZ_FLAG_PARENT_FINALIZE)
+#define AZ_COMPUTED_FLAG_MASK (AZ_FLAG_HAS_INSTANCE_INIT | AZ_FLAG_HAS_INSTANCE_FINALIZE | AZ_FLAG_HAS_IFACE_CONSTRUCT | AZ_FLAG_PARENT_CONSTRUCT | AZ_FLAG_PARENT_FINALIZE | AZ_FLAG_ASSIGNABLE)
 
 /* Miscellaneous info flags */
 #define AZ_FLAG_ARITHMETIC 0x100

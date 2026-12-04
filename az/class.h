@@ -105,6 +105,7 @@ struct _AZImplementation {
 
 #define AZ_CLASS_IS_FINAL(c) ((c)->impl.flags & AZ_FLAG_FINAL)
 #define AZ_CLASS_HAS_CONSTRUCT(c) ((c)->impl.flags & AZ_FLAG_CONSTRUCT)
+#define AZ_CLASS_HAS_ASSIGNABLE(c) ((c)->impl.flags & AZ_FLAG_ASSIGNABLE)
 #define AZ_CLASS_VALUE_SIZE(c) (((c)->impl.flags & AZ_FLAG_BLOCK) ? sizeof(void *) : (c)->instance_size)
 #define AZ_CLASS_ELEMENT_SIZE(c) (((c)->impl.flags & AZ_FLAG_BLOCK) ? sizeof(void *) : ((c)->instance_size + (c)->alignment) & ~(c)->alignment)
 #define AZ_IMPL_VALUE_SIZE(i) (AZ_IMPL_IS_BLOCK(i) ? sizeof(void *) : ((AZClass *) (i))->instance_size)
@@ -131,6 +132,9 @@ struct _AZIFEntry {
  * table (0 = no generic manipulation). Registered during class construction
  * (az_register_generics) and immutable afterwards, like delegates and allocators.
  */
+/* AZClassGenerics::iface_map_off sentinel: the entry is unparameterized */
+#define AZ_IFACE_MAP_NONE 0xff
+
 struct _AZClassGenerics {
 	/* Generic parameter count (0 = not parameterizable; the entry may still answer instance signatures) */
 	uint8_t n_params;
@@ -139,7 +143,13 @@ struct _AZClassGenerics {
 	/* Parent parameterization: the parent's params as indices into own params
 	 * ([1] for map<K,V> -> collection<V>) */
 	const uint8_t *parent_param_map;
-	/* Interface entry parameterizations (blob + per-entry offsets into ifaces_self) */
+	/*
+	 * Interface entry parameterizations: the declared interface's params as
+	 * indices into own params (the parent_param_map convention), one map per
+	 * self interface entry. iface_map_off[i] is the offset of entry i's map
+	 * into the iface_maps blob, or AZ_IFACE_MAP_NONE for an unparameterized
+	 * entry; the map length is the declared interface head's n_params.
+	 */
 	const uint8_t *iface_maps;
 	const uint8_t *iface_map_off;
 	/* Instance-side signature query (class-specific provenance); 0 = none */
@@ -259,6 +269,18 @@ struct _AZClass {
 	 * queries, never on the instance hot paths.
 	 */
 	uint16_t generic_idx;
+
+	/**
+	 * @brief Assignability rule (NULL = the structural default worker)
+	 *
+	 * Cold: consulted by az_type_is_assignable_to, dispatched once per
+	 * (from, to) pair on the target's class (the target defines what it
+	 * accepts). AZ_CLASS_HAS_ASSIGNABLE gates the dispatch; the stock workers
+	 * az_assignable_invariant/covariant/contravariant are shared - variance is
+	 * which stock implementation the class uses. Inherited unless the subclass
+	 * sets its own.
+	 */
+	unsigned int (*assignable) (const AZClass *klass, unsigned int from, unsigned int to);
 
 	/**
 	* @brief Get property value

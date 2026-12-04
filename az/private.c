@@ -405,6 +405,18 @@ az_type_register_internal (unsigned int *type, const unsigned char *name, unsign
 	return klass;
 }
 
+unsigned int
+az_type_get_count (void)
+{
+#if defined(AZ_GLOBALS_SINGLE_THREAD)
+	if (!az_num_types) az_init ();
+#endif
+	REGISTRY_LOCK();
+	unsigned int count = az_num_types;
+	REGISTRY_UNLOCK();
+	return count;
+}
+
 AZClass *
 az_type_get_class (unsigned int type)
 {
