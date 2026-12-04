@@ -96,6 +96,19 @@ AZClass *az_type_get_head_class (unsigned int type);
  * @return the interned signature node, or NULL for plain typecodes and invalid indexes
  */
 const AZSignature *az_signature_from_type (unsigned int type);
+/**
+ * @brief Get the implicit signature (companion) of a plain typecode
+ *
+ * Composite instantiations mint one implicit signature per instantiation at
+ * class construction (e.g. ReferenceOf<T> per contained type); the companion
+ * is the type's signature-level view (is_a/implements/assignable consult it
+ * for signature targets, and az_instance_get_signature answers it). The walk
+ * stays table-driven: the companion lives in the type table entry.
+ *
+ * @return the companion's signature typecode, or 0 (none, a signature
+ * typecode, or an invalid index)
+ */
+unsigned int az_type_get_companion (unsigned int type);
 
 /*
  * The type table: one entry per registered typecode slot.
@@ -117,7 +130,9 @@ struct _AZTypeTableEntry {
 	_Atomic(uintptr_t) klass;
 	/* Canonical typecode of the parent (0 = no parent) */
 	uint32_t parent_type;
-	/* Signature entries only (erasure head); 0 for class entries */
+	/* Signature entries: erasure head. Class entries: the interned implicit
+	 * signature (companion), 0 = none - set at class construction, before the
+	 * klass publication orders it to lock-free readers */
 	uint32_t head_type;
 };
 

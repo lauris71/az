@@ -12,6 +12,7 @@
 #include <az/private.h>
 #include <az/extend.h>
 #include <az/context.h>
+#include <az/signature.h>
 
 #include "collection.h"
 
@@ -28,6 +29,16 @@ enum {
 
 static unsigned int collection_type = 0;
 static AZCollectionClass *collection_class;
+
+static uint32_t collection_get_signature (const AZImplementation *impl, const void *inst);
+
+/* collection<T>: the generic head; T is the guaranteed element type. The
+ * instance-side signature is answered from the interface's own element-type
+ * virtual, so every collection view reports its parameterization. */
+static const AZClassGenerics collection_generics = {
+	.n_params = 1,
+	.get_signature = collection_get_signature,
+};
 
 unsigned int
 az_collection_get_type (void)
@@ -81,6 +92,7 @@ collection_call_get_iterator (unsigned int n_args, AZStoreElement *elems, AZValu
 static void
 collection_class_init (AZCollectionClass *klass)
 {
+	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&collection_generics);
 	az_class_define_method_va ((AZClass *) klass, FUNC_CONTAINS, (const uint8_t *) "contains", collection_call_contains, AZ_TYPE_BOOLEAN, 1, AZ_TYPE_ANY);
 	az_class_define_method_va ((AZClass *) klass, FUNC_GET_ITERATOR, (const uint8_t *) "getIterator", collection_call_get_iterator, AZ_TYPE_ANY, 0);
 	az_class_define_property ((AZClass *) klass, PROP_SIZE, (const uint8_t *) "size", AZ_TYPE_UINT64, 0, AZ_FIELD_INSTANCE, AZ_FIELD_READ_METHOD, 0, 0, NULL, NULL);
@@ -95,4 +107,16 @@ collection_get_property (const AZImplementation *impl, void *inst, unsigned int 
 		return AZ_IMPL_FROM_TYPE(AZ_TYPE_UINT64);
 	}
 	return NULL;
+}
+
+/* The instantiation collection<E> interned from the view's element type */
+static uint32_t
+collection_get_signature (const AZImplementation *impl, const void *inst)
+{
+	const AZCollectionImplementation *coll_impl = (const AZCollectionImplementation *) impl;
+	if (!inst || !coll_impl->get_element_type) return 0;
+	unsigned int el_type = coll_impl->get_element_type (coll_impl, (AZCollection *) inst);
+	if (!el_type) return 0;
+	uint32_t params[1] = { el_type };
+	return az_signature_get_type (AZ_TYPE_COLLECTION, 0, 1, params);
 }

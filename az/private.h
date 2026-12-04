@@ -84,6 +84,20 @@ void az_lc_write_unlock (void);
  */
 void az_class_publish (AZClass *klass);
 
+/**
+ * @brief Set the implicit signature (companion) of a reserved plain typecode
+ *
+ * Construction-time only: the write must run before az_class_publish's release
+ * store of the entry class, so lock-free readers never observe a published
+ * class without its companion (the readers acquire-load the class word first).
+ * The companion is a signature typecode interned for this instantiation (the
+ * family head parameterized by this type, e.g. ReferenceOf<T>).
+ *
+ * @param type A plain typecode under construction
+ * @param companion The interned implicit signature typecode
+ */
+void az_type_set_companion (unsigned int type, unsigned int companion);
+
 /* Registration data for a reserved but not yet constructed class (private.c) */
 typedef struct _AZTypeDescriptor AZTypeDescriptor;
 

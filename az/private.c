@@ -243,15 +243,26 @@ az_class_publish (AZClass *klass)
 	arikkei_return_if_fail (!old || (old == (uintptr_t) klass) || (old & 1));
 #endif
 	/* Write-before-publish: static classes (az_class_new_with_value) never pass
-	 * through az_type_reserve, so the parent typecode is (re)written here too */
+	 * through az_type_reserve, so the parent typecode is (re)written here too.
+	 * head_type is the companion slot (§6): zeroed at reservation, set at class
+	 * construction - publishing must not clobber it */
 	AZTypeTable *tbl = table_live();
 	tbl->slots[idx].parent_type = klass->parent ? klass->parent->impl.type : 0;
-	tbl->slots[idx].head_type = 0;
 	/* Release store pairs with the acquire load in the AZ_CLASS_FROM_TYPE fast path */
 	slot_store (idx, (uintptr_t) klass);
 #if defined(AZ_GLOBALS_MULTI_THREAD)
 	mtx_unlock(&mutex);
 #endif
+}
+
+void
+az_type_set_companion (unsigned int type, unsigned int companion)
+{
+	/* Write-before-publish (see the declaration): construction serializes the
+	 * writers, and the klass acquire-load in az_type_get_companion orders the
+	 * read, so the field needs no lock of its own */
+	AZTypeTable *tbl = table_live();
+	tbl->slots[AZ_TYPE_SLOT(type)].head_type = companion;
 }
 
 /* The registry lock is held by the caller */

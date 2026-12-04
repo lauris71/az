@@ -11,6 +11,7 @@
 #include <az/interface.h>
 #include <az/base.h>
 #include <az/extend.h>
+#include <az/signature.h>
 
 #include "list.h"
 
@@ -26,6 +27,19 @@ static const AZImplementation *list_get_property (const AZImplementation *impl, 
 
 static unsigned int list_type = 0;
 static AZListClass *list_class;
+
+static uint32_t list_get_signature (const AZImplementation *impl, const void *inst);
+
+/* list<T> extends collection<T>: the parent's params as indices into own
+ * params. The instance-side signature is answered from the element-type
+ * virtual (the list view of any implementation reports its parameterization). */
+static const uint8_t list_parent_map[1] = { 0 };
+static const AZClassGenerics list_generics = {
+	.n_params = 1,
+	.parent_map_len = 1,
+	.parent_param_map = list_parent_map,
+	.get_signature = list_get_signature,
+};
 
 enum {
 	PROP_LENGTH,
@@ -54,6 +68,7 @@ az_list_get_type (void)
 static void
 list_class_init (AZListClass *klass)
 {
+	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&list_generics);
 	az_class_define_property ((AZClass*) klass, PROP_LENGTH, (const unsigned char *) "length", AZ_TYPE_UINT32, 0, AZ_FIELD_INSTANCE, AZ_FIELD_READ_METHOD, 0, 0, NULL, NULL);
 	klass->collection_class.iface_class.klass.get_property = list_get_property;
 }
@@ -65,6 +80,18 @@ list_implementation_init (AZListImplementation *impl)
 	collection->get_iterator = list_get_iterator;
 	collection->iterator_next = list_iterator_next;
 	collection->get_element = list_get_element;
+}
+
+/* The instantiation list<E> interned from the view's element type */
+static uint32_t
+list_get_signature (const AZImplementation *impl, const void *inst)
+{
+	const AZCollectionImplementation *coll_impl = (const AZCollectionImplementation *) impl;
+	if (!inst || !coll_impl->get_element_type) return 0;
+	unsigned int el_type = coll_impl->get_element_type (coll_impl, (AZCollection *) inst);
+	if (!el_type) return 0;
+	uint32_t params[1] = { el_type };
+	return az_signature_get_type (AZ_TYPE_LIST, 0, 1, params);
 }
 
 static const AZImplementation *

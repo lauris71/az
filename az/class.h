@@ -152,6 +152,14 @@ struct _AZClassGenerics {
 	 */
 	const uint8_t *iface_maps;
 	const uint8_t *iface_map_off;
+	/*
+	 * Interface views propagated from parameters (bitmask of own param
+	 * indices, at most 8): each marked parameter's interface views are also
+	 * views of this family (delegating wrappers - ReferenceOf<Dog> provides
+	 * exactly the interfaces Dog provides). The parameter itself never
+	 * propagates: a ReferenceOf<Dog> is not a Dog.
+	 */
+	uint8_t iface_from_params;
 	/* Instance-side signature query (class-specific provenance); 0 = none */
 	uint32_t (*get_signature) (const AZImplementation *impl, const void *inst);
 	/* Escape hatch for computed parameterized parents (NULL = declarative maps) */

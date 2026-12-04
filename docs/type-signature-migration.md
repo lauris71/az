@@ -133,10 +133,12 @@ struct AZSignature {
     any class lookup regardless — structural recursion, not safety. The
     plain-only invariant is asserted at the registration boundary instead
     (`az_type_reserve`).
-- **Interning API**: `az_signature_get_type(head, n_params, params,
-  sig_flags) -> uint32_t typecode` (bottom-up interning, index assignment,
+- **Interning API**: `az_signature_get_type(head_type, flags, n_params,
+  params) -> uint32_t typecode` (bottom-up interning, index assignment,
   MT-publish like `az_types`: release-store grown array, acquire-load readers,
-  append-only indices).
+  append-only indices), with `az_signature_get_type_va(head_type, flags,
+  n_params, ...)` as the varargs twin (identical up to the parameter list; a
+  function head's return type is `params[0]`, no separate return argument).
 - **Materialization hook** (decides the static-array-of duplication):
   generic heads may provide `materialize(head, n_params, params) -> typecode
   or 0`. Interning consults it first; if it yields an existing class (as
@@ -291,6 +293,19 @@ class load would tax every primitive-to-primitive walk.
   signature then serves overload keys and signature-slot assignability
   only. (This supersedes any "covariance gap" reading of
   `az_type_is_a_reference_of`: that relation is the signature-level one.)
+  *ReferenceOf declares no mapped parents (2026-12-04): `ref<dog>` is
+  neither is_a nor assignable to `ref<animal>` — the parameter is invariant
+  everywhere. What the wrapper DOES provide is interface provision: the
+  `AZClassGenerics::iface_from_params` mask propagates the marked
+  parameter's interface views (`ReferenceOf<HashMap<string,int32>>`
+  provides `map<string,int32>` and, through the map lattice,
+  `collection<int32>`), mirroring the instance-side delegation. Provision
+  is not covariance — the parameter itself never propagates (a
+  `ReferenceOf<Dog>` is not a Dog; the argument path stays is_a →
+  autoconvert). If covariant assignment is ever wanted, the sanctioned
+  knob is the declaration-site `AZClass::assignable` stock worker — the
+  soundness argument (the referent is embedded and fixed) permits it — but
+  the standing decision is invariant.*
 
 - **Companion storage: the `AZTypeTableEntry.head_type` overload.** For
   plain entries `head_type` is written 0 at registration
@@ -307,7 +322,13 @@ class load would tax every primitive-to-primitive walk.
   two entries point at each other), so `raw_chain(head(companion))` is
   `raw_chain(a)`; the walk must stay phase-structured — the companion is
   taken once, as the first step, and head edges cross only sig→plain inside
-  the typed phase. One companion per plain type (one slot); further
+  the typed phase. *Implemented 2026-12-04 for ReferenceOf: composite
+  companions are family signatures (`ReferenceOf<T>` — the head is the
+  family, the parameterized form the notation asks for), i.e. the
+  contingency's relaxed invariant branch ("the mapped chain tails into
+  head's raw chain"); the setter (`az_type_set_companion`) runs at class
+  construction, before the class publication orders the write to lock-free
+  readers.* One companion per plain type (one slot); further
   signature views are declared aliases. `az_type_get_head_type` keeps its
   "head of a signature" meaning; the walk reads the raw field with kind
   dispatch. Distinct from the class-level `AZ_FLAG_HAS_SIGNATURE` (§7),
@@ -385,6 +406,17 @@ codebase:
   typecode — O(1), no dict lookup, no per-variant implementations.
   (This also fixes the `array-object` static-class-variable bug as a side
   effect of moving `elem_impl` into the instance.)
+  *Implemented 2026-12-04 for the basic collections, two notes:* the
+  `get_signature` hooks intern at query time from the instance's runtime
+  element/key/value types (the intern-once optimization is a follow-up), and
+  the class-tied lookup is **view-relative** - embedded interface
+  implementations are initialized against the interface class
+  (`az_class_declare_interface`), so `AZ_CLASS_FROM_IMPL` of a view answers
+  the interface class and every implementation view reports its own
+  parameterization: the class answers `hash-map<K,V>`, the map view
+  `map<K,V>`, the keyset view `set<K>`. Interface-class hooks read their own
+  virtuals (`get_element_type`/`get_key_type`); concrete-class hooks read
+  the instance's type fields.
 - **Unparameterized (default).** `HAS_SIGNATURE` clear, no virtual; generic
   code falls back to the trivial signature of the instance's own typecode
   (`impl->type`; for objects, the instance's class pointer).
@@ -434,7 +466,8 @@ system is operational end to end:
   `AZ_CLASS_FROM_TYPE` (answers the head class), `az_type_get_head_class`,
   `az_signature_from_type`, per-region `az_type_is_valid`, registration
   asserting plain typecodes. One interning entry
-  `az_signature_get_type(head, n_params, params, sig_flags)` with the
+  `az_signature_get_type(head_type, flags, n_params, params)` (varargs twin
+  `az_signature_get_type_va`) with the
   fixed-arity check (the function head is the variable-arity unchecked path);
   `az_function_signature_new*` are thin frontends. Stats counters
   `az_type_get_count` / `az_signature_get_count` (entries used per table).
@@ -450,18 +483,27 @@ system is operational end to end:
 
 **Next (in order):**
 
-1. **Phase 3 - boundary soundness + collections.** Runtime conformance:
-   function argument conversion and writable property stores route through
-   `az_type_is_assignable_to`; `az_instance_get_signature` end-to-end on a
-   real parameterized class (the hook landed with Phase 2 -
-   `AZClassGenerics::get_signature`); wire the collection classes' generic
-   maps (`hash-map<K,V> -> map [0,1]` etc.) and the §8 remainder (items 2-4).
+1. **Phase 3 - boundary soundness + collections.** The collection generics
+   are wired (2026-12-04): the interface heads declare their parameterization
+   (`collection<T>`, `set<T>`/`list<T> extends collection<T>`,
+   `map<K,V> extends collection<V>`), the concrete classes route through
+   `iface_maps` (`hash-set<E> implements set<E>` etc.), and instances answer
+   view-relative signatures (`hash-map<string,int32>` at the class,
+   `map<string,int32>` at the map view - `tests/generics.c::test_collections`).
+   ReferenceOf is generics-aware (2026-12-04): `ReferenceOf<T>` interns as a
+   family signature, the materialized classes carry it as their companion,
+   and the `iface_from_params` mask propagates the contained type's interface
+   views (`ReferenceOf<HashMap<string,int32>>` provides `map<string,int32>` -
+   `tests/generics.c::test_referenceof`); the parameter stays invariant
+   (§6 verdict).
+   Still open: runtime conformance (function argument conversion and writable
+   property stores route through `az_type_is_assignable_to`), the §8
+   remainder (items 2-4).
    *Soundness gate: until property substitution (Phase 4) lands, generic
    classes must not declare writable parameterized properties, or must
    runtime-check stores - the loose-typed write is the one hole.*
    *Exit: a function declared `f(list<int32>)` rejects a runtime `list<float>`
-   value and accepts `list<int32>`; `az_instance_get_signature` answers
-   `list<int32>`.*
+   value and accepts `list<int32>`.*
 2. **Phase 4 - specialized property/method signatures.** Precision (and
    soundness for writable): type-variable pseudo-typecodes
    (`VAR | param_index`) valid only inside declared property/method
@@ -474,10 +516,9 @@ system is operational end to end:
    (`list<subObj>` -> `const list<Obj>`); constraint pseudo-heads (§6).
 4. **Smaller follow-ups (not phase-gating):**
    - Implicit-signature companions for composite types (§6 "Implicit
-     signatures", §7): the `head_type` companion overload keeps `is_a`'s
-     plain fast path untouched while making `ref<dog>`-style signature views
-     of nominal instantiations first-class; the class-tied
-     `get_signature` then answers the companion.
+     signatures", §7): landed for ReferenceOf (family-signature companion,
+     `AZTypeTableEntry.head_type` overload); `ArrayOf` remains. The class-tied
+     `get_signature` answers the companion.
    - Function-head variance and pure/impure flag subtyping as the Function
      class's assignability virtual (§3) - function signatures are invariant
      today.

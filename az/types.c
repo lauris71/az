@@ -76,6 +76,19 @@ az_type_get_head_type (unsigned int type)
 }
 
 unsigned int
+az_type_get_companion (unsigned int type)
+{
+	if (!type || AZ_TYPE_IS_SIGNATURE (type)) return 0;
+	unsigned int idx = AZ_TYPE_SLOT(type);
+	AZTypeTable *tbl = atomic_load_explicit (&az_type_table, memory_order_acquire);
+	if (idx >= tbl->n_allocated) return 0;
+	AZTypeTableEntry *e = &tbl->slots[idx];
+	/* The klass acquire-load orders the construction-time companion write */
+	if (!atomic_load_explicit (&e->klass, memory_order_acquire)) return 0;
+	return e->head_type;
+}
+
+unsigned int
 az_type_is_a (unsigned int type, unsigned int to_type)
 {
 #ifdef AZ_SAFETY_CHECKS
@@ -94,10 +107,12 @@ az_type_is_a (unsigned int type, unsigned int to_type)
 	if (AZ_TYPE_IS_SIGNATURE (to_type)) {
 		/* A parameterized supertype is satisfied only by the typed chain: head
 		 * chains are plain (registration asserts plain parents), so a plain type
-		 * never matches. Components match invariantly - interned typecodes compare
-		 * with == (variance stays in assignability, Phase 3). */
-		if (!AZ_TYPE_IS_SIGNATURE (type)) return 0;
-		for (unsigned int t = type; AZ_TYPE_IS_SIGNATURE (t); t = az_type_get_parent_type (t)) {
+		 * matches only through its implicit signature (companion) - the typed
+		 * walk then starts there (§6). Components match invariantly - interned
+		 * typecodes compare with == (variance stays in assignability). */
+		unsigned int t = type;
+		if (!AZ_TYPE_IS_SIGNATURE (t)) t = az_type_get_companion (t);
+		for (; t && AZ_TYPE_IS_SIGNATURE (t); t = az_type_get_parent_type (t)) {
 			if (t == to_type) return 1;
 		}
 		return 0;
@@ -157,7 +172,7 @@ foreach_iface_view (const AZClass *klass, const uint32_t *params, unsigned int n
 			for (unsigned int k = 0; k < n_iparams; k++) ibuf[k] = params[map[k]];
 			iparams = ibuf;
 		}
-		uint32_t entry_type = iparams ? az_signature_get_type (self[i].type, n_iparams, iparams, 0) : self[i].type;
+		uint32_t entry_type = iparams ? az_signature_get_type (self[i].type, 0, n_iparams, iparams) : self[i].type;
 		if (cb (entry_type, data)) return 1;
 		/* The interface's own entries (embedded sub-interfaces) compose through its maps */
 		if (foreach_iface_view (iface_class, iparams, n_iparams, cb, data)) return 1;
@@ -173,6 +188,17 @@ foreach_iface_view (const AZClass *klass, const uint32_t *params, unsigned int n
 			pparams = pbuf;
 		}
 		if (foreach_iface_view (klass->parent, pparams, n_pparams, cb, data)) return 1;
+	}
+	/* Delegating families (ReferenceOf): the marked parameters' interface
+	 * views propagate - the wrapper provides exactly what its parameter
+	 * provides (the parameter itself never propagates) */
+	if (g && params && n_params == g->n_params && g->iface_from_params) {
+		for (unsigned int k = 0; k < n_params && k < 8; k++) {
+			if (!(g->iface_from_params & (1u << k))) continue;
+			uint32_t pt = params[k];
+			const AZSignature *ps = AZ_TYPE_IS_SIGNATURE (pt) ? az_signature_from_type (pt) : NULL;
+			if (foreach_iface_view (AZ_CLASS_FROM_TYPE (pt), ps ? ps->params : NULL, ps ? ps->n_params : 0, cb, data)) return 1;
+		}
 	}
 	return 0;
 }
@@ -195,6 +221,11 @@ az_type_implements (unsigned int type, unsigned int to_type)
 	arikkei_return_val_if_fail (AZ_TYPE_IS_INTERFACE(to_type), 0);
 #endif
 	if (!type) return 0;
+	if (!AZ_TYPE_IS_SIGNATURE (type)) {
+		/* A plain instantiation provides through its implicit signature (§6) */
+		unsigned int companion = az_type_get_companion (type);
+		if (companion) type = companion;
+	}
 	if (AZ_TYPE_IS_SIGNATURE (type)) {
 		/* Mapped interface routing: the class's interface entries parameterized
 		 * by the signature's parameters, then the raw-type rule */
@@ -273,7 +304,11 @@ assignable_structural (unsigned int from, unsigned int to, unsigned int variance
 		if (az_type_is_a (from, to)) return 1;
 		return AZ_TYPE_IS_INTERFACE (to) && az_type_implements (from, to);
 	}
-	if (!AZ_TYPE_IS_SIGNATURE (from)) return 0;
+	if (!AZ_TYPE_IS_SIGNATURE (from)) {
+		/* A plain instantiation views through its implicit signature (§6) */
+		from = az_type_get_companion (from);
+		if (!from) return 0;
+	}
 	AssignCheck chk = { to, az_type_get_head_type (to), az_signature_from_type (to), variance };
 	/* Views of `from` at the target's head: the mapped-parent chain */
 	if (assignable_chain_check (from, &chk)) return 1;

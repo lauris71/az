@@ -53,16 +53,16 @@ test_lattice (void)
 
 	uint32_t int32v[1] = { AZ_TYPE_INT32 };
 	uint32_t strv[1] = { AZ_TYPE_STRING };
-	uint32_t coll_i32 = az_signature_get_type (coll_type, 1, int32v, 0);
-	uint32_t coll_str = az_signature_get_type (coll_type, 1, strv, 0);
+	uint32_t coll_i32 = az_signature_get_type (coll_type, 0, 1, int32v);
+	uint32_t coll_str = az_signature_get_type (coll_type, 0, 1, strv);
 	uint32_t mapx_params_si[2] = { AZ_TYPE_STRING, AZ_TYPE_INT32 };
 	uint32_t mapx_params_is[2] = { AZ_TYPE_INT32, AZ_TYPE_STRING };
-	uint32_t mapx_si = az_signature_get_type (mapx_type, 2, mapx_params_si, 0);
-	uint32_t mapx_is = az_signature_get_type (mapx_type, 2, mapx_params_is, 0);
+	uint32_t mapx_si = az_signature_get_type (mapx_type, 0, 2, mapx_params_si);
+	uint32_t mapx_is = az_signature_get_type (mapx_type, 0, 2, mapx_params_is);
 	uint32_t coll_coll_params[1] = { coll_i32 };
-	uint32_t coll_coll_i32 = az_signature_get_type (coll_type, 1, coll_coll_params, 0);
+	uint32_t coll_coll_i32 = az_signature_get_type (coll_type, 0, 1, coll_coll_params);
 	uint32_t mapx_nested_params[2] = { AZ_TYPE_STRING, coll_i32 };
-	uint32_t mapx_s_coll_i32 = az_signature_get_type (mapx_type, 2, mapx_nested_params, 0);
+	uint32_t mapx_s_coll_i32 = az_signature_get_type (mapx_type, 0, 2, mapx_nested_params);
 
 	TEST_ASSERT_TRUE (coll_i32 && coll_str && mapx_si && mapx_is && coll_coll_i32 && mapx_s_coll_i32);
 

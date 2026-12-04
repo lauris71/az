@@ -13,6 +13,7 @@
 #include <az/base.h>
 #include <az/boxed-value.h>
 #include <az/extend.h>
+#include <az/signature.h>
 #include <az/value.h>
 #include <az/packed-value.h>
 
@@ -174,6 +175,20 @@ static const AZImplementation *hmap_map_lookup (const AZMapImplementation *map_i
 static unsigned int hmap_type = 0;
 static AZHashMapClass *hmap_class;
 
+static uint32_t hmap_get_signature (const AZImplementation *impl, const void *inst);
+
+/* hash-map<K,V> implements map<K,V>: the interface's params as indices into
+ * own params; the instance-side signature is answered from the runtime key and
+ * value types (instances of one class carry different instantiations) */
+static const uint8_t hmap_iface_maps[2] = { 0, 1 };
+static const uint8_t hmap_iface_map_off[1] = { 0 };
+static const AZClassGenerics hmap_generics = {
+	.n_params = 2,
+	.iface_maps = hmap_iface_maps,
+	.iface_map_off = hmap_iface_map_off,
+	.get_signature = hmap_get_signature,
+};
+
 unsigned int
 az_hash_map_get_type (void)
 {
@@ -197,6 +212,7 @@ static void
 hmap_class_init (AZHashMapClass *klass)
 {
 	az_class_declare_interface((AZClass *) klass, 0, AZ_TYPE_MAP, offsetof(AZHashMapClass,map_impl), 0);
+	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&hmap_generics);
 	klass->map_impl.collection_impl.get_element_type = hmap_get_element_type;
 	klass->map_impl.collection_impl.get_size = hmap_get_size;
 	klass->map_impl.collection_impl.contains = hmap_contains;
@@ -207,6 +223,17 @@ hmap_class_init (AZHashMapClass *klass)
 	klass->map_impl.get_key = hmap_get_key;
 	klass->map_impl.contains_key = hmap_contains_key;
 	klass->map_impl.lookup = hmap_map_lookup;
+}
+
+/* The instantiation hash-map<K,V> interned from the instance's runtime key and
+ * value types; 0 before az_hash_map_init has set them */
+static uint32_t
+hmap_get_signature (const AZImplementation *impl, const void *inst)
+{
+	const AZHashMap *hmap = (const AZHashMap *) inst;
+	if (!hmap->key_type || !hmap->val_type) return 0;
+	uint32_t params[2] = { hmap->key_type, hmap->val_type };
+	return az_signature_get_type (az_hash_map_get_type (), 0, 2, params);
 }
 
 static void

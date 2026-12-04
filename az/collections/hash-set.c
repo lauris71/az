@@ -14,6 +14,7 @@
 #include <az/base.h>
 #include <az/boxed-value.h>
 #include <az/extend.h>
+#include <az/signature.h>
 #include <az/value.h>
 #include <az/packed-value.h>
 
@@ -112,6 +113,20 @@ static const AZImplementation *hset_get_element (const AZCollectionImplementatio
 static unsigned int hset_type = 0;
 static AZHashSetClass *hset_class;
 
+static uint32_t hset_get_signature (const AZImplementation *impl, const void *inst);
+
+/* hash-set<E> implements set<E>: the interface's params as indices into own
+ * params; the instance-side signature is answered from the runtime element
+ * type (instances of one class carry different instantiations) */
+static const uint8_t hset_iface_maps[1] = { 0 };
+static const uint8_t hset_iface_map_off[1] = { 0 };
+static const AZClassGenerics hset_generics = {
+	.n_params = 1,
+	.iface_maps = hset_iface_maps,
+	.iface_map_off = hset_iface_map_off,
+	.get_signature = hset_get_signature,
+};
+
 static AZHashSetEntry *
 hset_allocate_entries(const AZHashSet *hset, unsigned int size, unsigned int root_size)
 {
@@ -186,12 +201,24 @@ static void
 hset_class_init (AZHashSetClass *klass)
 {
 	az_class_declare_interface((AZClass *) klass, 0, AZ_TYPE_SET, offsetof(AZHashSetClass,set_impl), 0);
+	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&hset_generics);
 	klass->set_impl.collection_impl.get_element_type = hset_get_element_type;
 	klass->set_impl.collection_impl.get_size = hset_get_size;
 	klass->set_impl.collection_impl.contains = hset_contains;
 	klass->set_impl.collection_impl.get_iterator = hset_get_iter;
 	klass->set_impl.collection_impl.iterator_next = hset_iter_next;
 	klass->set_impl.collection_impl.get_element = hset_get_element;
+}
+
+/* The instantiation hash-set<E> interned from the instance's runtime element
+ * type; 0 before az_hash_set_init has set it */
+static uint32_t
+hset_get_signature (const AZImplementation *impl, const void *inst)
+{
+	const AZHashSet *hset = (const AZHashSet *) inst;
+	if (!hset->elem_type) return 0;
+	uint32_t params[1] = { hset->elem_type };
+	return az_signature_get_type (az_hash_set_get_type (), 0, 1, params);
 }
 
 static void

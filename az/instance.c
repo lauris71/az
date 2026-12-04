@@ -774,6 +774,7 @@ az_get_property_by_id(const AZClass *def_klass, const AZImplementation *impl, vo
 uint32_t
 az_instance_get_signature (const AZImplementation *impl, const void *inst)
 {
+	if (!impl || !inst) return 0;
 	const AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
 	const AZClassGenerics *generics = az_class_generics (klass);
 	if (generics && generics->get_signature) return generics->get_signature (impl, inst);

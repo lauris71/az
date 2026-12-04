@@ -15,6 +15,7 @@
 #include <az/packed-value.h>
 #include <az/private.h>
 #include <az/extend.h>
+#include <az/signature.h>
 
 #include "array-list.h"
 
@@ -30,6 +31,20 @@ static const AZImplementation *array_list_get_element (const AZListImplementatio
 static int array_list_set_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, const AZImplementation *impl, void *inst);
 
 AZArrayListClass *AZArrayListKlass = NULL;
+
+static uint32_t array_list_get_signature (const AZImplementation *impl, const void *inst);
+
+/* array-list<E> implements list<E>: the interface's params as indices into own
+ * params; the instance-side signature is answered from the runtime element
+ * type (instances of one class carry different instantiations) */
+static const uint8_t alist_iface_maps[1] = { 0 };
+static const uint8_t alist_iface_map_off[1] = { 0 };
+static const AZClassGenerics alist_generics = {
+	.n_params = 1,
+	.iface_maps = alist_iface_maps,
+	.iface_map_off = alist_iface_map_off,
+	.get_signature = array_list_get_signature,
+};
 
 unsigned int
 az_array_list_get_type (void)
@@ -127,12 +142,24 @@ static void
 array_list_class_init (AZArrayListClass *klass)
 {
 	az_class_declare_interface((AZClass *) klass, 0, AZ_TYPE_LIST, ARIKKEI_OFFSET(AZArrayListClass, list_impl), 0);
+	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&alist_generics);
 	klass->list_impl.collection_impl.get_element_type = array_list_get_element_type;
 	klass->list_impl.collection_impl.get_size = array_list_get_size;
 	klass->list_impl.collection_impl.contains = array_list_contains;
 	klass->list_impl.get_element = array_list_get_element;
 	klass->list_impl.set_element = array_list_set_element;
 	klass->default_size = 8;
+}
+
+/* The instantiation array-list<E> interned from the instance's runtime element
+ * type; 0 before az_array_list_init has set it */
+static uint32_t
+array_list_get_signature (const AZImplementation *impl, const void *inst)
+{
+	const AZArrayList *alist = (const AZArrayList *) inst;
+	if (!alist->elem_type) return 0;
+	uint32_t params[1] = { alist->elem_type };
+	return az_signature_get_type (az_array_list_get_type (), 0, 1, params);
 }
 
 static void

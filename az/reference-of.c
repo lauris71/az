@@ -15,10 +15,39 @@
 #include <az/private.h>
 #include <az/properties.h>
 #include <az/extend.h>
+#include <az/signature.h>
 
 #include <az/reference-of.h>
 
 static unsigned int abstract_reference_of_type = 0;
+
+/* ReferenceOf<T>: the generic family head. The marked parameter's interface
+ * views propagate (the reference answers as the contained type provides); no
+ * mapped parents - instantiations are never implicit subtypes of each other
+ * (ReferenceOf<Dog> is not ReferenceOf<Animal>, nominally or at the signature
+ * level), so the implicit signature serves overload keys and exact-
+ * parameterization slot assignability only */
+static const AZClassGenerics reference_of_generics = {
+	.n_params = 1,
+	.iface_from_params = 1,
+};
+
+static uint32_t reference_of_get_signature (const AZImplementation *impl, const void *inst);
+
+/* One shared entry for all materialized instantiations: the class is not
+ * parameterizable (the parameter is fixed in the class), but answers its
+ * instance signature */
+static const AZClassGenerics reference_of_instance_generics = {
+	.get_signature = reference_of_get_signature,
+};
+
+static unsigned int reference_of_instance_generics_idx = 0;
+
+static void
+abstract_reference_of_class_init (AZClass *klass)
+{
+	klass->generic_idx = (uint16_t) az_register_generics (&reference_of_generics);
+}
 
 /* Composite types interned by full instance typecode (the type slot alone is not
  * unique - e.g. signature typecodes share the head class slot) */
@@ -40,9 +69,9 @@ az_abstract_reference_of_get_type (void)
 	if (t) return t;
 	AZ_TYPES_LOCK();
 	if (!abstract_reference_of_type) {
-		az_register_type (&abstract_reference_of_type, (const uint8_t *) "AbstractReferenceOf", AZ_TYPE_REFERENCE, sizeof (AZReferenceOfClass), sizeof (AZReferenceOf), AZ_FLAG_ABSTRACT,
+		az_register_type (&abstract_reference_of_type, (const uint8_t *) "ReferenceOf", AZ_TYPE_REFERENCE, sizeof (AZReferenceOfClass), sizeof (AZReferenceOf), AZ_FLAG_ABSTRACT,
 			0, 0,
-			NULL, NULL, NULL);
+			abstract_reference_of_class_init, NULL, NULL);
 	}
 	t = abstract_reference_of_type;
 	AZ_TYPES_UNLOCK();
@@ -177,11 +206,21 @@ reference_of_class_init (AZReferenceOfClass *klass, uintptr_t instance_type)
 	unsigned int pos = (sizeof (AZReferenceOf) + inst_class->alignment) & ~(inst_class->alignment);
 	((AZClass *) klass)->instance_size = pos + inst_class->instance_size;
 	if (inst_class->alignment > klass->reference_klass.klass.alignment) klass->reference_klass.klass.alignment = inst_class->alignment;
-	klass->instance_type = AZ_CLASS_TYPE(inst_class);
+	/* The full instance typecode - a parameterized contained type (a signature)
+	 * keeps its parameterization (the erasure would lose it) */
+	klass->instance_type = (unsigned int) instance_type;
 	klass->reference_klass.klass.to_string = reference_of_to_string;
 	/* Answer interface/property queries and enumeration on behalf of the contained value */
 	if (!az_reference_of_delegate_idx) az_reference_of_delegate_idx = az_register_delegate (&az_reference_of_delegate);
 	klass->reference_klass.klass.delegate_idx = az_reference_of_delegate_idx;
+	/* The implicit signature ReferenceOf<T> is the class's companion: the
+	 * signature-level views and the instance signature query answer through it
+	 * (set before publish, az_type_set_companion contract) */
+	uint32_t param = (uint32_t) instance_type;
+	uint32_t sig = az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, &param);
+	if (sig) az_type_set_companion (((AZClass *) klass)->impl.type, sig);
+	if (!reference_of_instance_generics_idx) reference_of_instance_generics_idx = az_register_generics (&reference_of_instance_generics);
+	((AZClass *) klass)->generic_idx = (uint16_t) reference_of_instance_generics_idx;
 }
 
 static void
@@ -194,6 +233,13 @@ static void
 reference_of_instance_finalize (AZReferenceOfClass *klass, AZReferenceOf *ref_of)
 {
 	az_instance_finalize_by_type (az_reference_of_get_instance (klass, ref_of), klass->instance_type);
+}
+
+/* The instantiation's implicit signature (the class's companion) */
+static uint32_t
+reference_of_get_signature (const AZImplementation *impl, const void *inst)
+{
+	return az_type_get_companion (AZ_IMPL_TYPE (impl));
 }
 
 static int64_t

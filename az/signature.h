@@ -63,16 +63,31 @@ struct _AZSignature {
  * nodes are interned (hash-consed) and permanent; equal (head, flags, params)
  * share one node and one typecode.
  *
- * @param head the plain typecode of the signature head
+ * @param head_type the plain typecode of the signature head
+ * @param flags the signature flags (AZSignatureFlags)
  * @param n_params the number of head parameters (<= 255); must equal the
  *        head's declared parameter count (AZClassGenerics::n_params, 0 when
  *        the head is not parameterizable) - the function head is the
- *        variable-arity unchecked path
+ *        variable-arity unchecked path, and its return type is params[0]
+ *        (a function signature has no separate return argument)
  * @param params the head parameter typecodes (may contain signature typecodes)
- * @param sig_flags the signature flags (AZSignatureFlags)
  * @return the signature typecode, or 0 on error
  */
-uint32_t az_signature_get_type (unsigned int head, unsigned int n_params, const uint32_t *params, unsigned int sig_flags);
+uint32_t az_signature_get_type (unsigned int head_type, unsigned int flags, unsigned int n_params, const uint32_t *params);
+
+/**
+ * @brief Get the typecode of a signature, interning it if needed (varargs)
+ *
+ * Identical to az_signature_get_type up to the parameter list, which is
+ * passed as n_params unsigned int varargs instead of an array.
+ *
+ * @param head_type the plain typecode of the signature head
+ * @param flags the signature flags (AZSignatureFlags)
+ * @param n_params the number of head parameters (<= 255)
+ * @param ... n_params parameter typecodes
+ * @return the signature typecode, or 0 on error
+ */
+uint32_t az_signature_get_type_va (unsigned int head_type, unsigned int flags, unsigned int n_params, ...);
 
 /**
  * @brief Format a signature into a human-readable form

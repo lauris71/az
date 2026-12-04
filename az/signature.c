@@ -232,7 +232,7 @@ signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t 
 		for (unsigned int i = 0; i < generics->parent_map_len; i++) {
 			pparams[i] = params[generics->parent_param_map[i]];
 		}
-		uint32_t parent_type = az_signature_get_type (AZ_CLASS_TYPE (pklass), generics->parent_map_len, pparams, 0);
+		uint32_t parent_type = az_signature_get_type (AZ_CLASS_TYPE (pklass), 0, generics->parent_map_len, pparams);
 #ifdef AZ_SAFETY_CHECKS
 		arikkei_return_val_if_fail (parent_type && (az_type_get_head_type (parent_type) == AZ_CLASS_TYPE (pklass)), pklass->impl.type);
 #endif
@@ -289,18 +289,32 @@ signature_new_from_template(const AZFunctionSignature *sig)
 }
 
 uint32_t
-az_signature_get_type (unsigned int head, unsigned int n_params, const uint32_t *params, unsigned int sig_flags)
+az_signature_get_type (unsigned int head_type, unsigned int flags, unsigned int n_params, const uint32_t *params)
 {
 	arikkei_return_val_if_fail (n_params <= 255, 0);
 	arikkei_return_val_if_fail (!n_params || params != NULL, 0);
 	uint32_t buf[260] = {0};
 	AZFunctionSignature *sig = (AZFunctionSignature *) buf;
-	sig->head_type = head;
+	sig->head_type = head_type;
 	sig->n_params = (uint8_t) n_params;
-	sig->sig_flags = (uint16_t) sig_flags;
+	sig->sig_flags = (uint16_t) flags;
 	if (n_params) memcpy (sig->params, params, n_params * sizeof (uint32_t));
 	const AZFunctionSignature *interned = signature_new_from_template (sig);
 	return interned ? interned->sig_type : 0;
+}
+
+uint32_t
+az_signature_get_type_va (unsigned int head_type, unsigned int flags, unsigned int n_params, ...)
+{
+	arikkei_return_val_if_fail (n_params <= 255, 0);
+	uint32_t params[255];
+	va_list ap;
+	va_start (ap, n_params);
+	for (unsigned int i = 0; i < n_params; i++) {
+		params[i] = va_arg (ap, unsigned int);
+	}
+	va_end (ap);
+	return az_signature_get_type (head_type, flags, n_params, params);
 }
 
 const AZSignature *
