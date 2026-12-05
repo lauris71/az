@@ -16,6 +16,7 @@ typedef uint64_t (*AZHashSetHashFunc) (const AZImplementation *el_impl, const vo
 typedef unsigned int (*AZHashSetEqualFunc) (const AZImplementation *lhs_impl, const void *lhs_inst, const AZImplementation *rhs_impl, const void *rhs_inst);
 
 #include <az/collections/set.h>
+#include <az/reference.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,13 +25,14 @@ extern "C" {
 /**
  * @brief A set implementation based on a hash table.
  *
- * It is a final block type, thus intended to be contained in other instances. If the containers
- * want to present the set interface they have to forward it themselves.
+ * It is a final reference type: instances are created with az_hash_set_new (refcount born at 1)
+ * and released with az_hash_set_unref. If the containers want to present the set interface they
+ * have to forward it themselves.
  *
- * A fresh instance is initialized and configured in one call (az_hash_set_init) with the element
+ * A fresh instance is created and configured in one call (az_hash_set_new) with the element
  * type, element storage size, root size, seed and optional hash/equal overrides (NULL selects
- * the defaults az_instance_hash/az_instance_is_identical). The set is discarded with the generic
- * az_instance_finalize. It allocates 3 * root size element slots initially, reallocating
+ * the defaults az_instance_hash/az_instance_is_identical). It allocates 3 * root size element
+ * slots initially, reallocating
  * automatically if full. The reallocation is slow - involving re-hashing and shuffling all
  * elements - thus if the approximate element count is known the root size should be set
  * accordingly.
@@ -42,8 +44,6 @@ extern "C" {
  * need to outlive the call.
  *
  * Restrictions:
- * - az_hash_set_init must be called exactly once per instance, on a fresh one; re-initializing a
- *   live set leaks its content.
  * - Any mutation (insert, remove, remove_all, clear - and growth, which reallocates and shuffles
  *   the table) makes outstanding iterators stale. Do not mutate while iterating. The forall and
  *   remove_all callbacks must not mutate the set.
@@ -57,6 +57,8 @@ extern "C" {
  *
  */
 struct _AZHashSet {
+    AZReference reference;
+
     unsigned int elem_type;
     unsigned int root_size;
     unsigned int entry_size;
@@ -74,29 +76,30 @@ struct _AZHashSet {
 };
 
 struct _AZHashSetClass {
-	/* Plain class - the set interface is implemented, not subclassed */
-	AZClass klass;
+	/* The set interface is implemented, not subclassed */
+	AZReferenceClass klass;
     AZSetImplementation set_impl;
 };
 
 unsigned int az_hash_set_get_type (void);
 
 /**
- * @brief Initialize and configure a fresh set instance
+ * @brief Create and configure a new set instance
  *
- * The custom init frontend (the generic az_instance_init takes no arguments); the instance is
- * discarded with the generic az_instance_finalize. Calls az_instance_init itself.
- *
- * @param hset the set instance (fresh, not previously initialized)
  * @param hash element hash function, or NULL for az_instance_hash
  * @param equal element equality function, or NULL for az_instance_is_identical
  * @param el_type the element type (all its subtypes are accepted)
  * @param root_size the initial bucket count (> 1)
  * @param seed the hash seed
  * @param elem_size the element storage size (0 or < 16 reserves 16, larger rounded up to 16)
- * @return AZ_OK or an error code
+ * @return the new set (refcount 1), or NULL on invalid arguments or allocation failure
  */
-int az_hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size);
+AZHashSet *az_hash_set_new(AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size);
+
+/**
+ * @brief Drop a reference (destroys the set when the last reference goes)
+ */
+void az_hash_set_unref(AZHashSet *hset);
 
 /**
  * @brief Insert a copy of the element (no-op if an equal element is present)

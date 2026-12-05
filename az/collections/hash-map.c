@@ -127,9 +127,11 @@ static int
 set_entry(const AZHashMap *hmap, AZHashMapEntry *entry, uint32_t hval, unsigned int next, const AZImplementation *key_impl, void *key, const AZImplementation *val_impl, void *val, unsigned int replace)
 {
 	int result;
-	if (key) {
+	if (!replace) {
 		/* Fresh entry: transparent storage with the slot bound - content that
-		 * does not fit is boxed. The entry is only linked on success */
+		 * does not fit is boxed. The entry is only linked on success. The
+		 * discriminator is the replace flag, never the key instance (an
+		 * untyped-null key is a value) */
 		result = az_value_set(key_impl, &entry->key_impl, key_val(hmap, entry), hmap->key_size, key);
 		if (result != AZ_OK) return result;
 		result = az_value_set(val_impl, &entry->val_impl, value_val(hmap, entry), hmap->val_size, val);
@@ -171,6 +173,8 @@ static unsigned int hmap_get_key_type (const AZMapImplementation *map_impl, AZMa
 static const AZImplementation *hmap_get_key (const AZMapImplementation *map_impl, AZMap *map_inst, const AZValue *iter, AZValue *val, unsigned int size);
 static unsigned int hmap_contains_key (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, const void *key_inst);
 static const AZImplementation *hmap_map_lookup (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, void *key_inst, AZValue *val, unsigned int size);
+static int hmap_map_set (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, void *key_inst, const AZImplementation *val_impl, void *val_inst);
+static int hmap_map_remove (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, const void *key_inst);
 
 static unsigned int hmap_type = 0;
 static AZHashMapClass *hmap_class;
@@ -196,7 +200,7 @@ az_hash_map_get_type (void)
 	if (t) return t;
 	AZ_TYPES_LOCK();
 	if (!hmap_type) {
-		hmap_class = (AZHashMapClass *) az_register_type (&hmap_type, (const unsigned char *) "AZHashMap", AZ_TYPE_BLOCK,
+		hmap_class = (AZHashMapClass *) az_register_type (&hmap_type, (const unsigned char *) "AZHashMap", AZ_TYPE_REFERENCE,
 			sizeof (AZHashMapClass), sizeof(AZHashMap), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
 			1, 0,
 			(void (*) (AZClass *)) hmap_class_init,
@@ -223,6 +227,8 @@ hmap_class_init (AZHashMapClass *klass)
 	klass->map_impl.get_key = hmap_get_key;
 	klass->map_impl.contains_key = hmap_contains_key;
 	klass->map_impl.lookup = hmap_map_lookup;
+	klass->map_impl.set = hmap_map_set;
+	klass->map_impl.remove = hmap_map_remove;
 }
 
 /* The instantiation hash-map<K,V> interned from the instance's runtime key and
@@ -258,14 +264,14 @@ hmap_instance_finalize (const AZHashMapClass *klass, AZHashMap *hmap)
     aligned_free(hmap->entries);
 }
 
-int
-az_hash_map_init(AZHashMap *hmap, AZHashMapHashFunc hash, AZHashMapEqualFunc equal, unsigned int key_type, unsigned int val_type, unsigned int root_size, uint64_t seed, unsigned int key_size, unsigned int val_size)
+static int
+hash_map_init(AZHashMap *hmap, AZHashMapHashFunc hash, AZHashMapEqualFunc equal, unsigned int key_type, unsigned int val_type, unsigned int root_size, uint64_t seed, unsigned int key_size, unsigned int val_size)
 {
 	arikkei_return_val_if_fail(hmap != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail(key_type && val_type, AZ_INVALID_VALUE);
 	arikkei_return_val_if_fail(root_size > 1, AZ_INVALID_VALUE);
-	/* The custom init frontend (the generic init takes no arguments); the
-	 * instance is discarded with the generic az_instance_finalize */
+	/* The custom init frontend (the generic az_instance_init takes no arguments); the instance is
+	 * discarded with the generic az_instance_finalize */
 	az_instance_init_by_type(hmap, az_hash_map_get_type());
 	/* Key/value slots: sizes below 16 reserve a full 16-byte value, larger
 	 * sizes are rounded up to a multiple of 16 */
@@ -295,6 +301,24 @@ az_hash_map_init(AZHashMap *hmap, AZHashMapHashFunc hash, AZHashMapEqualFunc equ
 		return AZ_OUT_OF_MEMORY;
 	}
 	return AZ_OK;
+}
+
+AZHashMap *
+az_hash_map_new (AZHashMapHashFunc hash, AZHashMapEqualFunc equal, unsigned int key_type, unsigned int val_type, unsigned int root_size, uint64_t seed, unsigned int key_size, unsigned int val_size)
+{
+	AZHashMap *hmap = (AZHashMap *) az_instance_new (az_hash_map_get_type ());
+	if (!hmap) return NULL;
+	if (hash_map_init (hmap, hash, equal, key_type, val_type, root_size, seed, key_size, val_size) != AZ_OK) {
+		az_hash_map_unref (hmap);
+		return NULL;
+	}
+	return hmap;
+}
+
+void
+az_hash_map_unref (AZHashMap *hmap)
+{
+	az_reference_unref ((AZReferenceClass *) AZ_CLASS_FROM_TYPE (az_hash_map_get_type ()), (AZReference *) hmap);
 }
 
 static unsigned int
@@ -406,14 +430,29 @@ hmap_map_lookup (const AZMapImplementation *map_impl, AZMap *map_inst, const AZI
 	return val_impl;
 }
 
+/* The map interface mutation verbs map onto the class insert/remove */
+static int
+hmap_map_set (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, void *key_inst, const AZImplementation *val_impl, void *val_inst)
+{
+	return az_hash_map_insert ((AZHashMap *) map_inst, key_impl, key_inst, val_impl, val_inst);
+}
+
+static int
+hmap_map_remove (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, const void *key_inst)
+{
+	return az_hash_map_remove ((AZHashMap *) map_inst, key_impl, key_inst);
+}
+
 int
 az_hash_map_insert(AZHashMap *hmap, const AZImplementation *key_impl, void *key, const AZImplementation *val_impl, void *val)
 {
 	arikkei_return_val_if_fail(hmap->root_size != 0, AZ_INVALID_VALUE);
 	key = (void *) hmap_unbox(&key_impl, key);
 	val = (void *) hmap_unbox(&val_impl, val);
-	arikkei_return_val_if_fail(az_type_is_a(AZ_IMPL_TYPE(key_impl), hmap->key_type), AZ_INVALID_TYPE);
-	arikkei_return_val_if_fail(az_type_is_a(AZ_IMPL_TYPE(val_impl), hmap->val_type), AZ_INVALID_TYPE);
+	int fit = az_value_fits_type (key_impl, key, hmap->key_type);
+	if (fit != AZ_OK) return fit;
+	fit = az_value_fits_type (val_impl, val, hmap->val_type);
+	if (fit != AZ_OK) return fit;
 	uint64_t hash = hmap_hash(hmap, key_impl, key);
 	unsigned int root_idx = hash % hmap->root_size;
 	uint32_t hval = hash >> 32;
@@ -471,7 +510,8 @@ az_hash_map_remove(AZHashMap *hmap, const AZImplementation *key_impl, const void
 {
 	arikkei_return_val_if_fail(hmap->root_size != 0, AZ_INVALID_VALUE);
 	key = hmap_unbox(&key_impl, key);
-	arikkei_return_val_if_fail(az_type_is_a(AZ_IMPL_TYPE(key_impl), hmap->key_type), AZ_INVALID_TYPE);
+	int fit = az_value_fits_type (key_impl, key, hmap->key_type);
+	if (fit != AZ_OK) return fit;
 	uint64_t hash = hmap_hash(hmap, key_impl, key);
 	unsigned int root_idx = hash % hmap->root_size;
 	uint32_t hval = hash >> 32;
@@ -541,7 +581,7 @@ az_hash_map_contains(AZHashMap *hmap, const AZImplementation *key_impl, const vo
 {
 	arikkei_return_val_if_fail(hmap->root_size != 0, 0);
 	key = hmap_unbox(&key_impl, key);
-	if (!az_type_is_a(AZ_IMPL_TYPE(key_impl), hmap->key_type)) return 0;
+	if (az_value_fits_type (key_impl, key, hmap->key_type) != AZ_OK) return 0;
 	return lookup_entry(hmap, key_impl, key) != NULL;
 }
 
@@ -550,7 +590,7 @@ az_hash_map_contains_val(AZHashMap *hmap, const AZImplementation *val_impl, cons
 {
 	arikkei_return_val_if_fail(hmap->root_size != 0, 0);
 	val_inst = hmap_unbox(&val_impl, val_inst);
-	if (!az_type_is_a(AZ_IMPL_TYPE(val_impl), hmap->val_type)) return 0;
+	if (az_value_fits_type (val_impl, val_inst, hmap->val_type) != AZ_OK) return 0;
 	for (unsigned int root_idx = 0; root_idx < hmap->root_size; root_idx++) {
 		AZHashMapEntry *root_entry = entry_ptr(hmap, hmap->entries, root_idx);
 		if (root_entry->next == EMPTY) continue;
@@ -570,7 +610,7 @@ az_hash_map_lookup(AZHashMap *hmap, const AZImplementation *key_impl, const void
 {
 	arikkei_return_val_if_fail(hmap->root_size != 0, NULL);
 	key = hmap_unbox(&key_impl, key);
-	if (!az_type_is_a(AZ_IMPL_TYPE(key_impl), hmap->key_type)) return NULL;
+	if (az_value_fits_type (key_impl, key, hmap->key_type) != AZ_OK) return NULL;
 	AZHashMapEntry *entry = lookup_entry(hmap, key_impl, key);
 	if (!entry) return NULL;
 	const AZImplementation *val_impl;

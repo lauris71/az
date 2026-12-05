@@ -38,6 +38,12 @@ struct _AZMapImplementation {
 	const AZImplementation *(*get_key) (const AZMapImplementation *map_impl, AZMap *map_inst, const AZValue *iter, AZValue *val, unsigned int size);
 	unsigned int (*contains_key) (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, const void *key_inst);
 	const AZImplementation *(*lookup) (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, void *key_inst, AZValue *val, unsigned int size);
+	/* Mutation verbs follow the slot handle: the key designiates the slot, so
+	 * the store verb is set (insert-or-replace). A missing set/remove virtual
+	 * answers AZ_NOT_IMPLEMENTED - the operation is not available on this
+	 * implementation (read-only view). */
+	int (*set) (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, void *key_inst, const AZImplementation *val_impl, void *val_inst);
+	int (*remove) (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, const void *key_inst);
 };
 
 struct _AZMapClass {
@@ -75,6 +81,35 @@ static inline const AZImplementation *
 az_map_lookup (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, void *key_inst, AZValue *val, unsigned int size)
 {
 	return map_impl->lookup (map_impl, map_inst, key_impl, key_inst, val, size);
+}
+
+/**
+ * @brief Set a key to a value (insert-or-replace)
+ *
+ * @return AZ_OK, or an error code (AZ_NOT_IMPLEMENTED when set is not provided)
+ */
+static inline int
+az_map_set (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, void *key_inst, const AZImplementation *val_impl, void *val_inst)
+{
+	if (!map_impl->set) {
+		return AZ_NOT_IMPLEMENTED;
+	}
+	return map_impl->set (map_impl, map_inst, key_impl, key_inst, val_impl, val_inst);
+}
+
+/**
+ * @brief Remove the mapping for a key
+ *
+ * @return AZ_OK, AZ_NOT_FOUND when the key is not present, or an error code
+ * (AZ_NOT_IMPLEMENTED when remove is not provided)
+ */
+static inline int
+az_map_remove (const AZMapImplementation *map_impl, AZMap *map_inst, const AZImplementation *key_impl, const void *key_inst)
+{
+	if (!map_impl->remove) {
+		return AZ_NOT_IMPLEMENTED;
+	}
+	return map_impl->remove (map_impl, map_inst, key_impl, key_inst);
 }
 
 #ifdef __cplusplus

@@ -29,6 +29,8 @@ static unsigned int array_list_contains (const AZCollectionImplementation *colle
 /* AZList implementation */
 static const AZImplementation *array_list_get_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, AZValue *val, unsigned int size);
 static int array_list_set_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, const AZImplementation *impl, void *inst);
+static int array_list_insert_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, const AZImplementation *impl, void *inst);
+static int array_list_remove_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx);
 
 AZArrayListClass *AZArrayListKlass = NULL;
 
@@ -54,7 +56,7 @@ az_array_list_get_type (void)
 	if (t) return t;
 	AZ_TYPES_LOCK();
 	if (!type) {
-		az_register_type (&type, (const unsigned char *) "AZArrayList", AZ_TYPE_BLOCK, sizeof (AZArrayListClass), sizeof (AZArrayList), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
+		az_register_type (&type, (const unsigned char *) "AZArrayList", AZ_TYPE_REFERENCE, sizeof (AZArrayListClass), sizeof (AZArrayList), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
 			1, 0,
 			(void (*) (AZClass *)) array_list_class_init,
 			NULL,
@@ -148,11 +150,13 @@ array_list_class_init (AZArrayListClass *klass)
 	klass->list_impl.collection_impl.contains = array_list_contains;
 	klass->list_impl.get_element = array_list_get_element;
 	klass->list_impl.set_element = array_list_set_element;
+	klass->list_impl.insert_element = array_list_insert_element;
+	klass->list_impl.remove_element = array_list_remove_element;
 	klass->default_size = 8;
 }
 
 /* The instantiation array-list<E> interned from the instance's runtime element
- * type; 0 before az_array_list_init has set it */
+ * type; 0 before az_array_list_new has set it */
 static uint32_t
 array_list_get_signature (const AZImplementation *impl, const void *inst)
 {
@@ -171,8 +175,8 @@ array_list_finalize (AZArrayListClass *klass, AZArrayList *alist)
 	free (alist->entries);
 }
 
-int
-az_array_list_init(AZArrayList *alist, unsigned int el_type, unsigned int elem_size)
+static int
+array_list_init(AZArrayList *alist, unsigned int el_type, unsigned int elem_size)
 {
 	arikkei_return_val_if_fail(alist != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail(el_type, AZ_INVALID_VALUE);
@@ -204,6 +208,24 @@ az_array_list_init(AZArrayList *alist, unsigned int el_type, unsigned int elem_s
 	alist->entry_offset = (uint16_t) align;
 	alist->entry_size = align + elem_capacity;
 	return AZ_OK;
+}
+
+AZArrayList *
+az_array_list_new (unsigned int el_type, unsigned int elem_size)
+{
+	AZArrayList *alist = (AZArrayList *) az_instance_new (az_array_list_get_type ());
+	if (!alist) return NULL;
+	if (array_list_init (alist, el_type, elem_size) != AZ_OK) {
+		az_array_list_unref (alist);
+		return NULL;
+	}
+	return alist;
+}
+
+void
+az_array_list_unref (AZArrayList *alist)
+{
+	az_reference_unref ((AZReferenceClass *) AZ_CLASS_FROM_TYPE (az_array_list_get_type ()), (AZReference *) alist);
 }
 
 static unsigned int
@@ -249,6 +271,18 @@ array_list_set_element (const AZListImplementation *list_impl, void *list_inst, 
 	return az_array_list_set_element ((AZArrayList *) list_inst, idx, impl, inst);
 }
 
+static int
+array_list_insert_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, const AZImplementation *impl, void *inst)
+{
+	return az_array_list_insert ((AZArrayList *) list_inst, idx, impl, inst);
+}
+
+static int
+array_list_remove_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx)
+{
+	return az_array_list_remove ((AZArrayList *) list_inst, idx);
+}
+
 void
 az_array_list_clear(AZArrayList *alist)
 {
@@ -263,7 +297,8 @@ az_array_list_set_element (AZArrayList *alist, unsigned int idx, const AZImpleme
 {
 	const AZImplementation *el_impl = impl;
 	void *el_inst = (void *) alist_unbox (&el_impl, inst);
-	arikkei_return_val_if_fail(!el_impl || az_type_is_a(AZ_IMPL_TYPE(el_impl), alist->elem_type), AZ_INVALID_TYPE);
+	int fit = az_value_fits_type (el_impl, el_inst, alist->elem_type);
+	if (fit != AZ_OK) return fit;
 	arikkei_return_val_if_fail(idx < alist->size, AZ_INVALID_VALUE);
 	return replace_entry (alist, idx, el_impl, el_inst);
 }
@@ -273,7 +308,8 @@ az_array_list_append(AZArrayList *alist, const AZImplementation *impl, void *ins
 {
 	const AZImplementation *el_impl = impl;
 	void *el_inst = (void *) alist_unbox (&el_impl, inst);
-	arikkei_return_val_if_fail(!el_impl || az_type_is_a(AZ_IMPL_TYPE(el_impl), alist->elem_type), AZ_INVALID_TYPE);
+	int fit = az_value_fits_type (el_impl, el_inst, alist->elem_type);
+	if (fit != AZ_OK) return fit;
 	if (alist->size >= alist->allocated_size) {
 		int result = grow_entries (alist);
 		if (result != AZ_OK) return result;
@@ -289,7 +325,8 @@ az_array_list_insert(AZArrayList *alist, unsigned int idx, const AZImplementatio
 {
 	const AZImplementation *el_impl = impl;
 	void *el_inst = (void *) alist_unbox (&el_impl, inst);
-	arikkei_return_val_if_fail(!el_impl || az_type_is_a(AZ_IMPL_TYPE(el_impl), alist->elem_type), AZ_INVALID_TYPE);
+	int fit = az_value_fits_type (el_impl, el_inst, alist->elem_type);
+	if (fit != AZ_OK) return fit;
 	arikkei_return_val_if_fail(idx <= alist->size, AZ_INVALID_VALUE);
 	if (alist->size >= alist->allocated_size) {
 		int result = grow_entries (alist);

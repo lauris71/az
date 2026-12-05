@@ -1953,7 +1953,7 @@ test_value_array()
 {
     az_init();
     az_value_array_get_type ();
-    AZValueArray *va = az_value_array_new (8);
+    AZValueArray *va = az_value_array_new (AZ_TYPE_ANY, 8);
     TEST_ASSERT_EQUAL_UINT (8, va->size);
     TEST_ASSERT_EQUAL_UINT (1, va->reference.refcount);
 
@@ -2141,6 +2141,30 @@ test_value_array()
     for (unsigned int i = 0; i < 9; i++) {
         az_string_unref (rs[i]);
     }
+
+    /*
+     * Null admission rule (az_value_fits_type): untyped null is a value only
+     * in ANY-typed slots; typed null is block-only
+     */
+    {
+        AZValueArray *i32va = az_value_array_new (AZ_TYPE_INT32, 1);
+        TEST_ASSERT (i32va);
+        TEST_ASSERT_EQUAL_INT (AZ_NULL_VALUE, az_value_array_set_element (i32va, 0, NULL, NULL));
+        TEST_ASSERT_EQUAL_INT (AZ_NULL_VALUE, az_value_array_set_element (i32va, 0, AZ_IMPL_FROM_TYPE(AZ_TYPE_INT32), NULL));
+        AZValue64 tv;
+        tv.value.int32_v = 5;
+        TEST_ASSERT_EQUAL_INT (AZ_NULL_VALUE, az_value_array_transfer_element (i32va, 0, AZ_IMPL_FROM_TYPE(AZ_TYPE_INT32), NULL));
+        TEST_ASSERT_EQUAL_INT (AZ_OK, az_value_array_transfer_element (i32va, 0, AZ_IMPL_FROM_TYPE(AZ_TYPE_INT32), &tv.value));
+        az_reference_unref ((AZReferenceClass *) AZ_CLASS_FROM_TYPE(AZ_TYPE_VALUE_ARRAY), (AZReference *) i32va);
+    }
+    {
+        /* Typed nulls are admitted for block elements */
+        AZValueArray *strva = az_value_array_new (AZ_TYPE_STRING, 1);
+        TEST_ASSERT (strva);
+        TEST_ASSERT_EQUAL_INT (AZ_OK, az_value_array_set_element (strva, 0, AZ_IMPL_FROM_TYPE(AZ_TYPE_STRING), NULL));
+        TEST_ASSERT (strva->values[0].impl == AZ_IMPL_FROM_TYPE(AZ_TYPE_STRING));
+        az_reference_unref ((AZReferenceClass *) AZ_CLASS_FROM_TYPE(AZ_TYPE_VALUE_ARRAY), (AZReference *) strva);
+    }
 }
 
 /* Delegation test helpers: collect the enumerated interface views */
@@ -2229,24 +2253,10 @@ test_delegation (void)
 
     az_instance_delete (ref_type, ref);
 
-    /* Plain blocks are embedded in place; other references are not wrapped */
+    /* Value types only: blocks and references carry their own lifecycle and
+     * need an initialization path with arbitrary arguments, so they are not
+     * wrapped */
     TEST_ASSERT_EQUAL_UINT (0, az_reference_of_get_type (AZ_TYPE_STRING));
-    unsigned int alist_type = az_reference_of_get_type (AZ_TYPE_ARRAY_LIST);
-    TEST_ASSERT (alist_type != 0);
-    AZReferenceOf *alist_ref = az_reference_of_new (AZ_TYPE_ARRAY_LIST);
-    AZArrayList *alist = (AZArrayList *) az_reference_of_get_instance ((AZReferenceOfClass *) AZ_CLASS_FROM_TYPE (alist_type), alist_ref);
-    TEST_ASSERT_EQUAL_INT (AZ_OK, az_array_list_init (alist, AZ_TYPE_UINT32, 16));
-    for (uint32_t i = 0; i < 4; i++) {
-        TEST_ASSERT_EQUAL_INT (AZ_OK, az_array_list_append (alist, &AZUint32Klass.impl, &i));
-    }
-    /* The list view resolves through the reference to the embedded block */
-    void *blist_inst = NULL;
-    const AZImplementation *blist_impl = az_instance_get_interface (AZ_IMPL_FROM_TYPE (alist_type), alist_ref, AZ_TYPE_LIST, &blist_inst);
-    TEST_ASSERT (blist_impl == (const AZImplementation *) &AZArrayListKlass->list_impl);
-    TEST_ASSERT (blist_inst == alist);
-    TEST_ASSERT_EQUAL_UINT64 (4, az_collection_get_size ((const AZCollectionImplementation *) blist_impl, (AZCollection *) blist_inst));
-    AZValue bval;
-    TEST_ASSERT (az_list_get_element ((const AZListImplementation *) blist_impl, blist_inst, 3, &bval, sizeof (bval)) == AZ_IMPL_FROM_TYPE (AZ_TYPE_UINT32));
-    TEST_ASSERT_EQUAL_UINT32 (3, bval.uint32_v);
-    az_instance_delete (alist_type, alist_ref);
+    TEST_ASSERT_EQUAL_UINT (0, az_reference_of_get_type (AZ_TYPE_ARRAY_LIST));
+    TEST_ASSERT_EQUAL_UINT (0, az_reference_of_get_type (AZ_TYPE_HASH_MAP));
 }

@@ -290,6 +290,32 @@ az_value_set_by_type (unsigned int type, const AZImplementation **dst_impl, AZVa
 }
 
 /**
+ * @brief Check that a value fits a slot type (the null admission rule)
+ *
+ * Untyped null (impl == NULL) is a value only in ANY-typed slots. A typed
+ * null (impl != NULL, inst == NULL) is a value only for block types (a null
+ * reference). Everything else must fit the slot type. The identity and hash
+ * rules mirror this taxonomy (az_instance_is_identical / az_instance_hash).
+ *
+ * @param impl the value implementation (NULL = untyped null)
+ * @param inst the instance (NULL = typed null when impl is given)
+ * @param type the slot type
+ * @return AZ_OK, AZ_NULL_VALUE (a null not allowed in this slot) or
+ * AZ_INVALID_TYPE (the type does not fit the slot)
+ */
+static inline int
+az_value_fits_type (const AZImplementation *impl, const void *inst, unsigned int type)
+{
+	if (!impl) {
+		return (type == AZ_TYPE_ANY) ? AZ_OK : AZ_NULL_VALUE;
+	}
+	unsigned int vtype = AZ_IMPL_TYPE (impl);
+	if (!az_type_is_a (vtype, type)) return AZ_INVALID_TYPE;
+	if (!inst && !AZ_TYPE_IS_BLOCK (vtype)) return AZ_NULL_VALUE;
+	return AZ_OK;
+}
+
+/**
  * @brief Set a value from an instance (representation-exact, no boxing)
  *
  * References are held. The caller has to know that the content fits the

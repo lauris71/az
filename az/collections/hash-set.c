@@ -109,6 +109,8 @@ static unsigned int hset_contains (const AZCollectionImplementation *coll_impl, 
 static const AZImplementation *hset_get_iter (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter);
 static const AZImplementation *hset_iter_next (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, AZValue *iter);
 static const AZImplementation *hset_get_element (const AZCollectionImplementation *coll_impl, AZCollection *coll_inst, const AZValue *iter, AZValue *val, unsigned int size);
+static int hset_set_add (const AZSetImplementation *set_impl, AZSet *set_inst, const AZImplementation *el_impl, void *el_inst);
+static int hset_set_remove (const AZSetImplementation *set_impl, AZSet *set_inst, const AZImplementation *el_impl, const void *el_inst);
 
 static unsigned int hset_type = 0;
 static AZHashSetClass *hset_class;
@@ -185,7 +187,7 @@ az_hash_set_get_type (void)
 	if (t) return t;
 	AZ_TYPES_LOCK();
 	if (!hset_type) {
-		hset_class = (AZHashSetClass *) az_register_type (&hset_type, (const unsigned char *) "AZHashSet", AZ_TYPE_BLOCK,
+		hset_class = (AZHashSetClass *) az_register_type (&hset_type, (const unsigned char *) "AZHashSet", AZ_TYPE_REFERENCE,
 			sizeof(AZHashSetClass), sizeof(AZHashSet), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
 			1, 0,
 			(void (*) (AZClass *)) hset_class_init,
@@ -208,10 +210,12 @@ hset_class_init (AZHashSetClass *klass)
 	klass->set_impl.collection_impl.get_iterator = hset_get_iter;
 	klass->set_impl.collection_impl.iterator_next = hset_iter_next;
 	klass->set_impl.collection_impl.get_element = hset_get_element;
+	klass->set_impl.add = hset_set_add;
+	klass->set_impl.remove = hset_set_remove;
 }
 
 /* The instantiation hash-set<E> interned from the instance's runtime element
- * type; 0 before az_hash_set_init has set it */
+ * type; 0 before az_hash_set_new has set it */
 static uint32_t
 hset_get_signature (const AZImplementation *impl, const void *inst)
 {
@@ -219,6 +223,19 @@ hset_get_signature (const AZImplementation *impl, const void *inst)
 	if (!hset->elem_type) return 0;
 	uint32_t params[1] = { hset->elem_type };
 	return az_signature_get_type (az_hash_set_get_type (), 0, 1, params);
+}
+
+/* The set interface mutation verbs map onto the class insert/remove */
+static int
+hset_set_add (const AZSetImplementation *set_impl, AZSet *set_inst, const AZImplementation *el_impl, void *el_inst)
+{
+	return az_hash_set_insert ((AZHashSet *) set_inst, el_impl, el_inst);
+}
+
+static int
+hset_set_remove (const AZSetImplementation *set_impl, AZSet *set_inst, const AZImplementation *el_impl, const void *el_inst)
+{
+	return az_hash_set_remove ((AZHashSet *) set_inst, el_impl, el_inst);
 }
 
 static void
@@ -238,8 +255,8 @@ hset_instance_finalize (const AZHashSetClass *klass, AZHashSet *hset)
     arikkei_aligned_free(hset->entries);
 }
 
-int
-az_hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size)
+static int
+hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size)
 {
 	arikkei_return_val_if_fail(hset != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail(el_type, AZ_INVALID_VALUE);
@@ -267,6 +284,24 @@ az_hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equ
 		return AZ_OUT_OF_MEMORY;
 	}
 	return AZ_OK;
+}
+
+AZHashSet *
+az_hash_set_new (AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size)
+{
+	AZHashSet *hset = (AZHashSet *) az_instance_new (az_hash_set_get_type ());
+	if (!hset) return NULL;
+	if (hash_set_init (hset, hash, equal, el_type, root_size, seed, elem_size) != AZ_OK) {
+		az_hash_set_unref (hset);
+		return NULL;
+	}
+	return hset;
+}
+
+void
+az_hash_set_unref (AZHashSet *hset)
+{
+	az_reference_unref ((AZReferenceClass *) AZ_CLASS_FROM_TYPE (az_hash_set_get_type ()), (AZReference *) hset);
 }
 
 static unsigned int
@@ -345,7 +380,8 @@ az_hash_set_insert(AZHashSet *hset, const AZImplementation *impl, void *inst)
 {
 	arikkei_return_val_if_fail(hset->root_size != 0, AZ_INVALID_VALUE);
 	inst = (void *) hset_unbox(&impl, inst);
-	arikkei_return_val_if_fail(az_type_is_a(AZ_IMPL_TYPE(impl), hset->elem_type), AZ_INVALID_TYPE);
+	int fit = az_value_fits_type (impl, inst, hset->elem_type);
+	if (fit != AZ_OK) return fit;
 	uint64_t hash = hset_hash(hset, impl, inst);
 	uint32_t root_idx = hash % hset->root_size;
 	uint32_t hval = hash >> 32;
@@ -392,7 +428,8 @@ az_hash_set_remove(AZHashSet *hset, const AZImplementation *impl, const void *in
 {
 	arikkei_return_val_if_fail(hset->root_size != 0, AZ_INVALID_VALUE);
 	inst = hset_unbox(&impl, inst);
-	arikkei_return_val_if_fail(az_type_is_a(AZ_IMPL_TYPE(impl), hset->elem_type), AZ_INVALID_TYPE);
+	int fit = az_value_fits_type (impl, inst, hset->elem_type);
+	if (fit != AZ_OK) return fit;
 	uint64_t hash = hset_hash(hset, impl, inst);
 	uint32_t root_idx = hash % hset->root_size;
 	uint32_t hval = hash >> 32;
@@ -462,7 +499,7 @@ az_hash_set_contains(AZHashSet *hset, const AZImplementation *impl, const void *
 {
 	arikkei_return_val_if_fail(hset->root_size != 0, 0);
 	inst = hset_unbox(&impl, inst);
-	if (!az_type_is_a(AZ_IMPL_TYPE(impl), hset->elem_type)) return 0;
+	if (az_value_fits_type (impl, inst, hset->elem_type) != AZ_OK) return 0;
 	uint64_t hash = hset_hash(hset, impl, inst);
 	uint32_t root_idx = hash % hset->root_size;
 	uint32_t hval = hash >> 32;

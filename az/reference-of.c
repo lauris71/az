@@ -87,9 +87,11 @@ static int64_t reference_of_to_string (const AZImplementation* impl, void *insta
 unsigned int
 az_reference_of_get_type (unsigned int instance_type)
 {
-	/* Values and plain blocks are embedded in place; other references are not
-	 * (they carry their own refcount and lifecycle) */
-	arikkei_return_val_if_fail (!AZ_TYPE_IS_REFERENCE(instance_type), 0);
+	/* Values are embedded in place. Blocks are not wrapped: a block needs an
+	 * initialization path with arbitrary arguments, which the composite cannot
+	 * offer without a varargs minefield - a plain reference constructor is the
+	 * clean answer for those */
+	arikkei_return_val_if_fail (AZ_TYPE_IS_VALUE (instance_type), 0);
 	AZ_TYPES_LOCK();
 	unsigned int slot = AZ_TYPE_SLOT(instance_type);
 	if (slot >= num_subtypes) {

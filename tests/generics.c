@@ -25,6 +25,7 @@
 #include <az/collections/hash-map.h>
 #include <az/collections/hash-set.h>
 #include <az/collections/map.h>
+#include <az/classes/value-array.h>
 #include <az/reference-of.h>
 
 #include "unity/unity.h"
@@ -138,10 +139,10 @@ gcontra_class_init (AZClass *klass)
 	klass->assignable = az_assignable_contravariant;
 }
 
-void
-test_generics (void)
+static void
+generic_toys_init (void)
 {
-	az_init ();
+	if (gcoll_type) return;
 	TEST_ASSERT_NOT_NULL (az_register_interface_type (&gcoll_type, (const unsigned char *) "gcoll", AZ_TYPE_COLLECTION,
 		sizeof (GCollClass), sizeof (GCollImplementation), 0, AZ_FLAG_ABSTRACT, 0, 0,
 		(void (*) (AZClass *)) gcoll_class_init, NULL, NULL, NULL));
@@ -159,6 +160,13 @@ test_generics (void)
 		sizeof (AZClass), sizeof (uint32_t), AZ_FLAG_FINAL, 0, 0, gcov_class_init, NULL, NULL));
 	TEST_ASSERT_NOT_NULL (az_register_type (&gcontra_type, (const unsigned char *) "gcontra", AZ_TYPE_STRUCT,
 		sizeof (AZClass), sizeof (uint32_t), AZ_FLAG_FINAL, 0, 0, gcontra_class_init, NULL, NULL));
+}
+
+void
+test_generics (void)
+{
+	az_init ();
+	generic_toys_init ();
 
 	/* Signature interning: structural, per-head */
 	uint32_t gcoll_i32 = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
@@ -375,12 +383,12 @@ test_collections (void)
 
 	/* Instance signatures: class-tied hooks answer each implementation view's
 	 * own parameterization (the instance-side mirror of the type-level views) */
-	AZHashMap hmap;
-	TEST_ASSERT_EQUAL_INT (AZ_OK, az_hash_map_init (&hmap, coll_test_hash, coll_test_equal, AZ_TYPE_STRING, AZ_TYPE_INT32, 8, 0, 0, 0));
-	TEST_ASSERT_EQUAL_UINT (hmap_si, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), &hmap));
+	AZHashMap *hmap = az_hash_map_new (coll_test_hash, coll_test_equal, AZ_TYPE_STRING, AZ_TYPE_INT32, 8, 0, 0, 0);
+	TEST_ASSERT_NOT_NULL (hmap);
+	TEST_ASSERT_EQUAL_UINT (hmap_si, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), hmap));
 	/* The map interface view answers map<K,V> */
 	void *map_inst = NULL;
-	const AZImplementation *map_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), &hmap, AZ_TYPE_MAP, &map_inst);
+	const AZImplementation *map_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), hmap, AZ_TYPE_MAP, &map_inst);
 	TEST_ASSERT_NOT_NULL (map_view);
 	TEST_ASSERT_EQUAL_UINT (map_si, az_instance_get_signature (map_view, map_inst));
 	/* The keyset sub-view answers set<K> */
@@ -391,37 +399,117 @@ test_collections (void)
 	uint8_t buf[128];
 	TEST_ASSERT_TRUE (az_signature_to_string (az_signature_from_type (hmap_si), buf, sizeof (buf)) > 0);
 	TEST_ASSERT_EQUAL_STRING ("AZHashMap<string, int32>", (const char *) buf);
-	az_instance_finalize (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), &hmap);
+	az_hash_map_unref (hmap);
 
-	AZHashSet hset;
-	TEST_ASSERT_EQUAL_INT (AZ_OK, az_hash_set_init (&hset, coll_test_hash, coll_test_equal, AZ_TYPE_STRING, 8, 0, 0));
-	TEST_ASSERT_EQUAL_UINT (hset_str, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_SET), &hset));
+	AZHashSet *hset = az_hash_set_new (coll_test_hash, coll_test_equal, AZ_TYPE_STRING, 8, 0, 0);
+	TEST_ASSERT_NOT_NULL (hset);
+	TEST_ASSERT_EQUAL_UINT (hset_str, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_SET), hset));
 	/* The set interface view answers set<E> */
 	void *set_inst = NULL;
-	const AZImplementation *set_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_SET), &hset, AZ_TYPE_SET, &set_inst);
+	const AZImplementation *set_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_SET), hset, AZ_TYPE_SET, &set_inst);
 	TEST_ASSERT_NOT_NULL (set_view);
 	TEST_ASSERT_EQUAL_UINT (set_str, az_instance_get_signature (set_view, set_inst));
 	az_signature_to_string (az_signature_from_type (hset_str), buf, sizeof (buf));
 	TEST_ASSERT_EQUAL_STRING ("AZHashSet<string>", (const char *) buf);
-	az_instance_finalize (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_SET), &hset);
+	az_hash_set_unref (hset);
 
-	AZArrayList alist;
-	TEST_ASSERT_EQUAL_INT (AZ_OK, az_array_list_init (&alist, AZ_TYPE_INT32, 0));
-	TEST_ASSERT_EQUAL_UINT (alist_i32, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_ARRAY_LIST), &alist));
+	AZArrayList *alist = az_array_list_new (AZ_TYPE_INT32, 0);
+	TEST_ASSERT_NOT_NULL (alist);
+	TEST_ASSERT_EQUAL_UINT (alist_i32, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_ARRAY_LIST), alist));
 	/* The list interface view answers list<E> */
 	void *list_inst = NULL;
-	const AZImplementation *list_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_ARRAY_LIST), &alist, AZ_TYPE_LIST, &list_inst);
+	const AZImplementation *list_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_ARRAY_LIST), alist, AZ_TYPE_LIST, &list_inst);
 	TEST_ASSERT_NOT_NULL (list_view);
 	TEST_ASSERT_EQUAL_UINT (list_i32, az_instance_get_signature (list_view, list_inst));
 	az_signature_to_string (az_signature_from_type (alist_i32), buf, sizeof (buf));
 	TEST_ASSERT_EQUAL_STRING ("AZArrayList<int32>", (const char *) buf);
-	az_instance_finalize (AZ_IMPL_FROM_TYPE (AZ_TYPE_ARRAY_LIST), &alist);
+	az_array_list_unref (alist);
 
 	/* Uninitialized instances answer no signature */
-	AZHashMap fresh;
-	az_instance_init_by_type (&fresh, AZ_TYPE_HASH_MAP);
-	TEST_ASSERT_EQUAL_UINT (0, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), &fresh));
-	az_instance_finalize (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), &fresh);
+	AZHashMap *fresh = (AZHashMap *) az_instance_new (AZ_TYPE_HASH_MAP);
+	TEST_ASSERT_NOT_NULL (fresh);
+	TEST_ASSERT_EQUAL_UINT (0, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), fresh));
+	az_hash_map_unref (fresh);
+
+	/* Mutation through the interface virtuals; the verbs follow the slot
+	 * handle (set: add/remove on the element, map: set/remove on the key,
+	 * list: set_element/remove_element on the index) */
+	AZHashSet *mset = az_hash_set_new (NULL, NULL, AZ_TYPE_INT32, 8, 0, 0);
+	TEST_ASSERT_NOT_NULL (mset);
+	void *mset_inst = NULL;
+	const AZSetImplementation *mset_view = (const AZSetImplementation *) az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_SET), mset, AZ_TYPE_SET, &mset_inst);
+	TEST_ASSERT_NOT_NULL (mset_view);
+	int32_t ev = 7;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_set_add (mset_view, (AZSet *) mset_inst, &AZInt32Klass.impl, &ev));
+	TEST_ASSERT_EQUAL_UINT (1, az_collection_get_size (&mset_view->collection_impl, (AZCollection *) mset_inst));
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_set_remove (mset_view, (AZSet *) mset_inst, &AZInt32Klass.impl, &ev));
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_FOUND, az_set_remove (mset_view, (AZSet *) mset_inst, &AZInt32Klass.impl, &ev));
+	az_hash_set_unref (mset);
+
+	AZHashMap *mmap = az_hash_map_new (NULL, NULL, AZ_TYPE_INT32, AZ_TYPE_INT32, 8, 0, 0, 0);
+	TEST_ASSERT_NOT_NULL (mmap);
+	void *mmap_inst = NULL;
+	const AZMapImplementation *mmap_view = (const AZMapImplementation *) az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), mmap, AZ_TYPE_MAP, &mmap_inst);
+	TEST_ASSERT_NOT_NULL (mmap_view);
+	int32_t k = 1, v = 2;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_map_set (mmap_view, (AZMap *) mmap_inst, &AZInt32Klass.impl, &k, &AZInt32Klass.impl, &v));
+	TEST_ASSERT_EQUAL_UINT (1, az_collection_get_size (&mmap_view->collection_impl, (AZCollection *) mmap_inst));
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_map_remove (mmap_view, (AZMap *) mmap_inst, &AZInt32Klass.impl, &k));
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_FOUND, az_map_remove (mmap_view, (AZMap *) mmap_inst, &AZInt32Klass.impl, &k));
+	az_hash_map_unref (mmap);
+
+	AZArrayList *malist = az_array_list_new (AZ_TYPE_INT32, 0);
+	TEST_ASSERT_NOT_NULL (malist);
+	void *malist_inst = NULL;
+	const AZListImplementation *malist_view = (const AZListImplementation *) az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_ARRAY_LIST), malist, AZ_TYPE_LIST, &malist_inst);
+	TEST_ASSERT_NOT_NULL (malist_view);
+	int32_t lv = 5;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_list_insert_element (malist_view, malist_inst, 0, &AZInt32Klass.impl, &lv));
+	/* append == insert at size */
+	lv = 6;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_list_insert_element (malist_view, malist_inst, az_collection_get_size (&malist_view->collection_impl, (AZCollection *) malist_inst), &AZInt32Klass.impl, &lv));
+	/* set replaces in place (no growth) */
+	lv = 9;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_list_set_element (malist_view, malist_inst, 1, &AZInt32Klass.impl, &lv));
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_list_remove_element (malist_view, malist_inst, 0));
+	TEST_ASSERT_EQUAL_UINT (1, az_collection_get_size (&malist_view->collection_impl, (AZCollection *) malist_inst));
+	AZValue lval;
+	TEST_ASSERT (az_list_get_element (malist_view, malist_inst, 0, &lval, sizeof (lval)) == AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32));
+	TEST_ASSERT_EQUAL_INT32 (9, lval.int32_v);
+	az_array_list_unref (malist);
+
+	/* Read-only implementations: missing mutation virtuals answer
+	 * AZ_NOT_IMPLEMENTED (the established missing-virtual code) */
+	AZSetImplementation ro_set = { 0 };
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_IMPLEMENTED, az_set_add (&ro_set, NULL, &AZInt32Klass.impl, &ev));
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_IMPLEMENTED, az_set_remove (&ro_set, NULL, &AZInt32Klass.impl, &ev));
+	AZMapImplementation ro_map = { 0 };
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_IMPLEMENTED, az_map_set (&ro_map, NULL, &AZInt32Klass.impl, &k, &AZInt32Klass.impl, &v));
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_IMPLEMENTED, az_map_remove (&ro_map, NULL, &AZInt32Klass.impl, &k));
+	AZListImplementation ro_list = { 0 };
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_IMPLEMENTED, az_list_set_element (&ro_list, NULL, 0, &AZInt32Klass.impl, &lv));
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_IMPLEMENTED, az_list_insert_element (&ro_list, NULL, 0, &AZInt32Klass.impl, &lv));
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_IMPLEMENTED, az_list_remove_element (&ro_list, NULL, 0));
+
+	/* ValueArray is a list conformer: value-array<E> provides list<E> and
+	 * collection<E>, and each view answers its own parameterization */
+	AZValueArray *varray = az_value_array_new (AZ_TYPE_INT32, 2);
+	TEST_ASSERT_NOT_NULL (varray);
+	uint32_t va_si = az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_VALUE_ARRAY), varray);
+	TEST_ASSERT_TRUE (va_si != 0);
+	TEST_ASSERT_TRUE (az_type_implements (va_si, list_i32));
+	TEST_ASSERT_TRUE (az_type_implements (va_si, coll_i32));
+	TEST_ASSERT_FALSE (az_type_implements (va_si, coll_str));
+	TEST_ASSERT_TRUE (az_type_is_assignable_to (va_si, list_i32));
+	/* The list interface view answers list<E> */
+	void *va_list_inst = NULL;
+	const AZImplementation *va_list_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (AZ_TYPE_VALUE_ARRAY), varray, AZ_TYPE_LIST, &va_list_inst);
+	TEST_ASSERT_NOT_NULL (va_list_view);
+	TEST_ASSERT_EQUAL_UINT (list_i32, az_instance_get_signature (va_list_view, va_list_inst));
+	uint8_t vbuf[128];
+	TEST_ASSERT_TRUE (az_signature_to_string (az_signature_from_type (va_si), vbuf, sizeof (vbuf)) > 0);
+	TEST_ASSERT_EQUAL_STRING ("AZValueArray<int32>", (const char *) vbuf);
+	az_reference_unref ((AZReferenceClass *) AZ_CLASS_FROM_TYPE (AZ_TYPE_VALUE_ARRAY), (AZReference *) varray);
 }
 
 /*
@@ -437,51 +525,49 @@ void
 test_referenceof (void)
 {
 	az_init ();
-	/* Fixtures */
-	uint32_t map_si = az_signature_get_type (AZ_TYPE_MAP, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 });
-	uint32_t map_is = az_signature_get_type (AZ_TYPE_MAP, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_STRING });
-	uint32_t coll_i32 = az_signature_get_type (AZ_TYPE_COLLECTION, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
-	uint32_t coll_str = az_signature_get_type (AZ_TYPE_COLLECTION, 0, 1, (const uint32_t[]) { AZ_TYPE_STRING });
-	uint32_t hmap_si = az_signature_get_type (AZ_TYPE_HASH_MAP, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 });
-	uint32_t hmap_is = az_signature_get_type (AZ_TYPE_HASH_MAP, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_STRING });
-	TEST_ASSERT_TRUE (map_si && map_is && coll_i32 && coll_str && hmap_si && hmap_is);
+	generic_toys_init ();
+	/* Fixtures: gcont<K,V> is a value class implementing gmap<K,V> (which
+	 * extends gcoll<V>), dog/animal a plain value subclass pair */
+	uint32_t gcoll_i32 = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
+	uint32_t gcoll_str = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_STRING });
+	uint32_t gmap_si = az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 });
+	uint32_t gmap_is = az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_STRING });
+	uint32_t gcont_si = az_signature_get_type (gcont_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 });
+	TEST_ASSERT_TRUE (gcoll_i32 && gcoll_str && gmap_si && gmap_is && gcont_si);
 
 	/* The family head interns ReferenceOf<T> with fixed arity */
-	uint32_t ref_hmap = az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, (const uint32_t[]) { hmap_si });
-	uint32_t ref_hmap_is = az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, (const uint32_t[]) { hmap_is });
-	TEST_ASSERT_TRUE (ref_hmap && ref_hmap_is && ref_hmap != ref_hmap_is);
-	TEST_ASSERT_EQUAL_UINT (ref_hmap, az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, (const uint32_t[]) { hmap_si }));
-	TEST_ASSERT_EQUAL_UINT (ref_hmap, az_signature_get_type_va (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, hmap_si));
-	TEST_ASSERT_EQUAL_UINT (0, az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 2, (const uint32_t[]) { hmap_si, hmap_si }));
+	uint32_t ref_gcont = az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, (const uint32_t[]) { gcont_si });
+	uint32_t ref_gmap_is = az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, (const uint32_t[]) { gmap_is });
+	TEST_ASSERT_TRUE (ref_gcont && ref_gmap_is && ref_gcont != ref_gmap_is);
+	TEST_ASSERT_EQUAL_UINT (ref_gcont, az_signature_get_type_va (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 1, gcont_si));
+	TEST_ASSERT_EQUAL_UINT (0, az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 2, (const uint32_t[]) { gcont_si, gcont_si }));
 	TEST_ASSERT_EQUAL_UINT (0, az_signature_get_type (AZ_TYPE_ABSTRACT_REFERENCE_OF, 0, 0, NULL));
 
-	/* Provision: ReferenceOf<HashMap<string,int32>> provides map<string,int32>
-	 * and (through the map lattice) collection<int32> */
-	TEST_ASSERT_TRUE (az_type_implements (ref_hmap, map_si));
-	TEST_ASSERT_TRUE (az_type_implements (ref_hmap, AZ_TYPE_MAP));
-	TEST_ASSERT_TRUE (az_type_implements (ref_hmap, coll_i32));
-	TEST_ASSERT_TRUE (az_type_implements (ref_hmap, AZ_TYPE_COLLECTION));
-	TEST_ASSERT_FALSE (az_type_implements (ref_hmap, coll_str));
-	TEST_ASSERT_FALSE (az_type_implements (ref_hmap, map_is));
+	/* Provision: ReferenceOf<gcont<string,int32>> provides gmap<string,int32>
+	 * and (through the gmap lattice) gcoll<int32> */
+	TEST_ASSERT_TRUE (az_type_implements (ref_gcont, gmap_si));
+	TEST_ASSERT_TRUE (az_type_implements (ref_gcont, gcoll_i32));
+	TEST_ASSERT_FALSE (az_type_implements (ref_gcont, gcoll_str));
+	TEST_ASSERT_FALSE (az_type_implements (ref_gcont, gmap_is));
 	/* The parameter itself does not propagate: the wrapper is not its content */
-	TEST_ASSERT_FALSE (az_type_is_a (ref_hmap, hmap_si));
-	TEST_ASSERT_FALSE (az_type_is_assignable_to (ref_hmap, hmap_si));
+	TEST_ASSERT_FALSE (az_type_is_a (ref_gcont, gcont_si));
+	TEST_ASSERT_FALSE (az_type_is_assignable_to (ref_gcont, gcont_si));
 
 	/* The materialized class provides the same through its companion */
-	unsigned int ref_cls = AZ_TYPE_REFERENCE_OF (hmap_si);
-	TEST_ASSERT_EQUAL_UINT (ref_hmap, az_type_get_companion (ref_cls));
-	TEST_ASSERT_TRUE (az_type_implements (ref_cls, map_si));
-	TEST_ASSERT_TRUE (az_type_implements (ref_cls, coll_i32));
-	TEST_ASSERT_FALSE (az_type_implements (ref_cls, coll_str));
-	TEST_ASSERT_TRUE (az_type_is_a (ref_cls, ref_hmap));
+	unsigned int ref_cls = AZ_TYPE_REFERENCE_OF (gcont_si);
+	TEST_ASSERT_EQUAL_UINT (ref_gcont, az_type_get_companion (ref_cls));
+	TEST_ASSERT_TRUE (az_type_implements (ref_cls, gmap_si));
+	TEST_ASSERT_TRUE (az_type_implements (ref_cls, gcoll_i32));
+	TEST_ASSERT_FALSE (az_type_implements (ref_cls, gcoll_str));
+	TEST_ASSERT_TRUE (az_type_is_a (ref_cls, ref_gcont));
 	TEST_ASSERT_TRUE (az_type_is_a (ref_cls, AZ_TYPE_ABSTRACT_REFERENCE_OF));
 
 	/* Assignability: interface targets accept the provider */
-	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_hmap, map_si));
-	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_hmap, coll_i32));
-	TEST_ASSERT_FALSE (az_type_is_assignable_to (ref_hmap, coll_str));
-	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_cls, map_si));
-	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_cls, ref_hmap));
+	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_gcont, gmap_si));
+	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_gcont, gcoll_i32));
+	TEST_ASSERT_FALSE (az_type_is_assignable_to (ref_gcont, gcoll_str));
+	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_cls, gmap_si));
+	TEST_ASSERT_TRUE (az_type_is_assignable_to (ref_cls, ref_gcont));
 
 	/* The verdict: instantiations are never implicit subtypes of each other -
 	 * no covariance in T, nominally or at the signature level */
@@ -502,19 +588,19 @@ test_referenceof (void)
 
 	/* Signature rendering */
 	uint8_t buf[128];
-	TEST_ASSERT_TRUE (az_signature_to_string (az_signature_from_type (ref_hmap), buf, sizeof (buf)) > 0);
-	TEST_ASSERT_EQUAL_STRING ("ReferenceOf<AZHashMap<string, int32>>", (const char *) buf);
+	TEST_ASSERT_TRUE (az_signature_to_string (az_signature_from_type (ref_gcont), buf, sizeof (buf)) > 0);
+	TEST_ASSERT_EQUAL_STRING ("ReferenceOf<gcont<string, int32>>", (const char *) buf);
 
-	/* Instance side: the reference answers as the contained type provides */
-	unsigned int ref_type = AZ_TYPE_REFERENCE_OF (hmap_si);
-	AZReferenceOf *ref = (AZReferenceOf *) az_instance_new (ref_type);
+	/* Instance side: the reference answers its own instantiation and the
+	 * contained value's interfaces through delegation */
+	AZReferenceOf *ref = (AZReferenceOf *) az_instance_new (ref_cls);
 	TEST_ASSERT_NOT_NULL (ref);
-	TEST_ASSERT_EQUAL_UINT (ref_hmap, az_instance_get_signature (AZ_IMPL_FROM_TYPE (ref_type), ref));
-	AZHashMap *hmap = (AZHashMap *) az_reference_of_get_instance ((AZReferenceOfClass *) AZ_CLASS_FROM_TYPE (ref_type), ref);
-	TEST_ASSERT_EQUAL_INT (AZ_OK, az_hash_map_init (hmap, coll_test_hash, coll_test_equal, AZ_TYPE_STRING, AZ_TYPE_INT32, 8, 0, 0, 0));
-	void *map_inst = NULL;
-	const AZImplementation *map_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (ref_type), ref, AZ_TYPE_MAP, &map_inst);
-	TEST_ASSERT_NOT_NULL (map_view);
-	TEST_ASSERT_EQUAL_UINT (map_si, az_instance_get_signature (map_view, map_inst));
-	az_instance_delete (ref_type, ref);
+	TEST_ASSERT_EQUAL_UINT (ref_gcont, az_instance_get_signature (AZ_IMPL_FROM_TYPE (ref_cls), ref));
+	void *gmap_inst = NULL;
+	const AZImplementation *gmap_view = az_instance_get_interface (AZ_IMPL_FROM_TYPE (ref_cls), ref, gmap_type, &gmap_inst);
+	TEST_ASSERT_NOT_NULL (gmap_view);
+	TEST_ASSERT_NOT_NULL (gmap_inst);
+	/* Value-only: blocks and references are not wrapped */
+	TEST_ASSERT_EQUAL_UINT (0, az_reference_of_get_type (AZ_TYPE_HASH_MAP));
+	az_instance_delete (ref_cls, ref);
 }

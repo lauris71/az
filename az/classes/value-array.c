@@ -15,6 +15,7 @@
 #include <az/boxed-value.h>
 #include <az/private.h>
 #include <az/extend.h>
+#include <az/signature.h>
 
 #include "value-array.h"
 
@@ -31,6 +32,20 @@ static unsigned int value_array_contains (const AZCollectionImplementation *coll
 /* AZList implementation */
 static const AZImplementation *value_array_get_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, AZValue *val, unsigned int size);
 static int value_array_set_element (const AZListImplementation *list_impl, void *list_inst, unsigned int idx, const AZImplementation *impl, void *inst);
+
+static uint32_t varray_get_signature (const AZImplementation *impl, const void *inst);
+
+/* value-array<E> implements list<E>: the interface's params as indices into
+ * own params; the instance-side signature is answered from the runtime element
+ * type (instances of one class carry different instantiations) */
+static const uint8_t varray_iface_maps[1] = { 0 };
+static const uint8_t varray_iface_map_off[1] = { 0 };
+static const AZClassGenerics varray_generics = {
+	.n_params = 1,
+	.iface_maps = varray_iface_maps,
+	.iface_map_off = varray_iface_map_off,
+	.get_signature = varray_get_signature,
+};
 
 unsigned int
 az_value_array_get_type (void)
@@ -52,9 +67,10 @@ az_value_array_get_type (void)
 }
 
 AZValueArray *
-az_value_array_new (unsigned int length)
+az_value_array_new(unsigned int el_type, unsigned int length)
 {
 	AZValueArray *varray = (AZValueArray *) az_instance_new (AZ_TYPE_VALUE_ARRAY);
+	varray->el_type = el_type;
 	az_value_array_set_length (varray, length);
 	return varray;
 }
@@ -64,6 +80,7 @@ value_array_class_init (AZValueArrayClass *klass)
 {
 	klass->default_size = 4;
 	az_class_declare_interface ((AZClass*) klass, 0, AZ_TYPE_LIST, ARIKKEI_OFFSET(AZValueArrayClass, list_impl), 0);
+	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&varray_generics);
 	klass->reference_klass.klass.to_string = varray_to_string;
 	klass->list_impl.collection_impl.get_element_type = value_array_get_element_type;
 	klass->list_impl.collection_impl.get_size = value_array_get_size;
@@ -72,10 +89,21 @@ value_array_class_init (AZValueArrayClass *klass)
 	klass->list_impl.set_element = value_array_set_element;
 }
 
+/* The instantiation value-array<E> interned from the instance's runtime
+ * element type */
+static uint32_t
+varray_get_signature (const AZImplementation *impl, const void *inst)
+{
+	const AZValueArray *varray = (const AZValueArray *) inst;
+	if (!varray->el_type) return 0;
+	uint32_t params[1] = { varray->el_type };
+	return az_signature_get_type (az_value_array_get_type (), 0, 1, params);
+}
+
 static void
 value_array_init (AZValueArrayClass *klass, AZValueArray *varray)
 {
-	varray->type = AZ_TYPE_ANY;
+	varray->el_type = AZ_TYPE_ANY;
 	varray->allocated_size = klass->default_size;
 	varray->data_size = 0;
 	varray->size = 0;
@@ -134,7 +162,7 @@ static unsigned int
 value_array_get_element_type (const AZCollectionImplementation *collection_impl, AZCollection *collection_inst)
 {
 	AZValueArray *varray = (AZValueArray *) collection_inst;
-	return varray->type;
+	return varray->el_type;
 }
 
 static uint64_t
@@ -184,7 +212,7 @@ value_array_set_element (const AZListImplementation *list_impl, void *list_inst,
 	return 0;
 }
 
-void
+int
 az_value_array_set_length (AZValueArray* varray, unsigned int length)
 {
 	unsigned int i;
@@ -198,14 +226,17 @@ az_value_array_set_length (AZValueArray* varray, unsigned int length)
 		varray->size = length;
 	} else if (length > varray->size) {
 		if (length > varray->allocated_size) {
+			AZStoreElement *newvalues = (AZStoreElement *) realloc (varray->values, length * sizeof(AZStoreElement));
+			if (!newvalues) return AZ_OUT_OF_MEMORY;
+			varray->values = newvalues;
 			varray->allocated_size = length;
-			varray->values = (AZStoreElement *) realloc (varray->values, varray->allocated_size * sizeof(AZStoreElement));
 		}
 		for (i = varray->size; i < length; i++) {
 			varray->values[i].impl = NULL;
 		}
 		varray->size = length;
 	}
+	return AZ_OK;
 }
 
 const AZImplementation *
@@ -269,9 +300,12 @@ value_array_ensure_room16 (AZValueArray* varray, unsigned int idx, unsigned int 
 	return result;
 }
 
-void
+int
 az_value_array_set_element(AZValueArray *varray, unsigned int idx, const AZImplementation *impl, void *inst)
 {
+	if (idx >= varray->size) return AZ_INVALID_VALUE;
+	int fit = az_value_fits_type (impl, inst, varray->el_type);
+	if (fit != AZ_OK) return fit;
 	unsigned int old_big = 0;
 	if (varray->values[idx].impl) {
 		old_big = az_value_store_clear_at(varray->values, idx);
@@ -289,24 +323,30 @@ az_value_array_set_element(AZValueArray *varray, unsigned int idx, const AZImple
 			az_value_set_raw(impl, varray->data + varray->values[idx].val_idx, inst);
 		}
 	}
+	return AZ_OK;
 }
 
-void
+int
 az_value_array_set_element_from_val (AZValueArray* varray, unsigned int idx, const AZImplementation* impl, const AZValue* val)
 {
 	const AZImplementation *content_impl;
 	void *inst = az_value_get_inst(impl, val, &content_impl);
-	az_value_array_set_element(varray, idx, content_impl, inst);
+	return az_value_array_set_element(varray, idx, content_impl, inst);
 }
 
-void
+int
 az_value_array_transfer_element (AZValueArray* varray, unsigned int idx, const AZImplementation* impl, const AZValue* val)
 {
+	if (idx >= varray->size) return AZ_INVALID_VALUE;
 	if (impl == AZ_IMPL_FROM_TYPE(AZ_TYPE_BOXED_VALUE)) {
 		AZBoxedValue *boxed = (AZBoxedValue *) val->reference;
 		val = &boxed->val;
 		impl = &boxed->klass->impl;
 	}
+	const AZImplementation *check_impl;
+	void *check_inst = az_value_get_inst (impl, val, &check_impl);
+	int fit = az_value_fits_type (check_impl, check_inst, varray->el_type);
+	if (fit != AZ_OK) return fit;
 	unsigned int old_big = 0;
 	if (varray->values[idx].impl) {
 		old_big = az_value_store_clear_at(varray->values, idx);
@@ -323,6 +363,7 @@ az_value_array_transfer_element (AZValueArray* varray, unsigned int idx, const A
 			az_value_transfer_raw(impl, varray->data + varray->values[idx].val_idx, val);
 		}
 	}
+	return AZ_OK;
 }
 
 

@@ -34,7 +34,7 @@ extern "C" {
  */
 struct _AZValueArray {
 	AZReference reference;
-	unsigned int type;
+	unsigned int el_type;
 	unsigned int size;
 	unsigned int allocated_size;
 	unsigned int data_size;
@@ -56,13 +56,13 @@ unsigned int az_value_array_get_type (void);
  * The new elements are empty (NULL implementation); set them with
  * az_value_array_set_element and friends.
  *
+ * @param el_type the type of elements in the array
  * @param length the initial element count
- * @return a new reference-counted array; the caller owns the reference and
- * releases it with az_reference_unref
+ * @return a new reference-counted array; the caller owns the reference and releases it with az_reference_unref
  */
-AZValueArray *az_value_array_new (unsigned int length);
+AZValueArray *az_value_array_new(unsigned int el_type, unsigned int length);
 
-void az_value_array_set_length (AZValueArray *varray, unsigned int length);
+int az_value_array_set_length (AZValueArray *varray, unsigned int length);
 const AZImplementation *az_value_array_get_element(AZValueArray *varray, unsigned int idx, AZValue *val, unsigned int size);
 /**
  * @brief Set an array element.
@@ -71,8 +71,9 @@ const AZImplementation *az_value_array_get_element(AZValueArray *varray, unsigne
  * @param idx The index of the element to set.
  * @param impl The implementation type of the value.
  * @param inst Pointer to the instance data.
+ * @return AZ_OK on success, or an error code on failure.
  */
-void az_value_array_set_element(AZValueArray *varray, unsigned int idx, const AZImplementation *impl, void *inst);
+int az_value_array_set_element(AZValueArray *varray, unsigned int idx, const AZImplementation *impl, void *inst);
 /**
  * @brief Copy an array element from a value.
  * 
@@ -82,8 +83,9 @@ void az_value_array_set_element(AZValueArray *varray, unsigned int idx, const AZ
  * @param idx The index of the element to set.
  * @param impl The implementation type of the value.
  * @param val Pointer to the value.
+ * @return AZ_OK on success, or an error code on failure.
  */
-void az_value_array_set_element_from_val(AZValueArray *varray, unsigned int idx, const AZImplementation *impl, const AZValue *val);
+int az_value_array_set_element_from_val(AZValueArray *varray, unsigned int idx, const AZImplementation *impl, const AZValue *val);
 /**
  * @brief Move an array element from a value.
  * 
@@ -95,8 +97,9 @@ void az_value_array_set_element_from_val(AZValueArray *varray, unsigned int idx,
  * @param idx The index of the element to set.
  * @param impl The implementation type of the value.
  * @param val Pointer to the value.
+ * @return AZ_OK on success, or an error code on failure.
  */
-void az_value_array_transfer_element (AZValueArray *varray, unsigned int idx, const AZImplementation *impl, const AZValue *val);
+int az_value_array_transfer_element (AZValueArray *varray, unsigned int idx, const AZImplementation *impl, const AZValue *val);
 
 #ifdef __cplusplus
 };

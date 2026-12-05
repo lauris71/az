@@ -54,9 +54,36 @@ print_list(AZArrayList *alist, FILE *ofs)
 static AZArrayList *
 new_list(unsigned int el_type, unsigned int elem_size)
 {
-    AZArrayList *alist = az_instance_new(AZ_TYPE_ARRAY_LIST);
-    TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_init(alist, el_type, elem_size));
+    AZArrayList *alist = az_array_list_new(el_type, elem_size);
+    TEST_ASSERT_NOT_NULL(alist);
     return alist;
+}
+
+/* The null admission rule (az_value_fits_type): untyped null (impl == NULL)
+ * is a value only in ANY-typed slots; typed null (impl != NULL, inst == NULL)
+ * is block-only */
+static void
+test_null_admission(void)
+{
+    AZArrayList *any_list = az_array_list_new(AZ_TYPE_ANY, 0);
+    TEST_ASSERT_NOT_NULL(any_list);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_append(any_list, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_insert(any_list, 0, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_set_element(any_list, 0, NULL, NULL));
+    TEST_ASSERT_EQUAL_UINT(2, any_list->size);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_remove(any_list, 0));
+    az_array_list_unref(any_list);
+
+    AZArrayList *i32_list = az_array_list_new(AZ_TYPE_INT32, 0);
+    TEST_ASSERT_NOT_NULL(i32_list);
+    TEST_ASSERT_EQUAL_INT(AZ_NULL_VALUE, az_array_list_append(i32_list, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(AZ_NULL_VALUE, az_array_list_append(i32_list, &AZInt32Klass.impl, NULL));
+    /* Typed null is admitted for block elements */
+    AZArrayList *str_list = az_array_list_new(AZ_TYPE_STRING, 0);
+    TEST_ASSERT_NOT_NULL(str_list);
+    TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_append(str_list, AZ_IMPL_FROM_TYPE(AZ_TYPE_STRING), NULL));
+    az_array_list_unref(str_list);
+    az_array_list_unref(i32_list);
 }
 
 void
@@ -77,14 +104,14 @@ test_array_list()
         AZArrayList *ulist = new_list(AZ_TYPE_UINT32, 16);
         TEST_ASSERT_EQUAL_UINT32(8, ulist->entry_offset);
         TEST_ASSERT_EQUAL_UINT32(24, ulist->entry_size);
-        az_array_list_delete(ulist);
+        az_array_list_unref(ulist);
     }
     /* Any is non-final - subtypes may need 16-byte alignment */
     {
         AZArrayList *alist = new_list(AZ_TYPE_ANY, 16);
         TEST_ASSERT_EQUAL_UINT32(16, alist->entry_offset);
         TEST_ASSERT_EQUAL_UINT32(32, alist->entry_size);
-        az_array_list_delete(alist);
+        az_array_list_unref(alist);
     }
     AZArrayList *alist = new_list(AZ_TYPE_ANY, 16);
     for (unsigned int i = 0; i < 10; i++) {
@@ -138,6 +165,7 @@ test_array_list()
         //print_list(alist, stdout);
         idx = (unsigned int[]) {9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
         verify_list(alist, idx, types);
-        az_array_list_delete(alist);
+        az_array_list_unref(alist);
     }
+    test_null_admission();
 }

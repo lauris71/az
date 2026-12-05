@@ -22,13 +22,13 @@ extern "C" {
 #endif
 
 /*
- * Composite type that embeds a value or plain block instance in a reference
+ * Composite type that embeds a value instance in a reference
  *
- * The contained instance lives inside the reference instance (no separate
- * allocation) - value types are stored as their value, plain block types as
- * their block struct. Other references are not wrapped (they carry their own
- * refcount and lifecycle). Whether wrapping a given type is meaningful is up
- * to the caller, as with az_instance_new.
+ * Value types only: the contained instance lives inside the reference
+ * instance (no separate allocation) and is initialized with the generic
+ * instance init. Blocks are not wrapped - a block needs an initialization
+ * path with arbitrary arguments, which the composite cannot offer; plain
+ * reference constructors are the answer for those.
  *
  * Alignment - max (reference alignment, contained instance alignment)
  * Properly aligns the instance inside the reference instance
@@ -51,8 +51,7 @@ AZReferenceOf *az_reference_of_new (unsigned int inst_type);
  * @brief Create a reference with the value copied bitwise into it
  *
  * Value types only (the value is the instance). Contained references are not
- * held - the copy is bitwise. For blocks use az_reference_of_new and initialize
- * the instance from az_reference_of_get_instance.
+ * held - the copy is bitwise.
  */
 AZReferenceOf *az_reference_of_new_value (unsigned int inst_type, const AZValue *value);
 

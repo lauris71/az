@@ -22,12 +22,12 @@ extern "C" {
 /**
  * @brief A resizable array of elements stored as [impl,value] entries.
  *
- * It is a final block type, thus intended to be contained in other instances. If the containers
- * want to present the list interface they have to forward it themselves.
+ * It is a final reference type: instances are created with az_array_list_new (refcount born at 1)
+ * and released with az_array_list_unref. If the containers want to present the list interface
+ * they have to forward it themselves.
  *
- * A fresh instance is initialized and configured in one call (az_array_list_init) with the
- * element type and element storage size. The list is discarded with the generic
- * az_instance_finalize (az_array_list_delete for heap instances). The array grows automatically
+ * A fresh instance is created and configured in one call (az_array_list_new) with the
+ * element type and element storage size. The array grows automatically
  * if full; growth reallocates the entry array.
  *
  * The list API copies elements. Stored values are autoboxed when they do not fit into the
@@ -38,7 +38,7 @@ extern "C" {
  *
  * Entry layout: every entry is an { impl, value } pair - the implementation pointer at offset 0
  * and the value payload at entry_offset, with entry_size the entry stride. The layout is
- * computed by az_array_list_init (never caller-supplied):
+ * computed by az_array_list_new (never caller-supplied):
  *   - entry_offset is 8 when every stored value needs at most 8-byte alignment, i.e. the
  *     element type is a block type (the value is the pointer) or a final value type whose class
  *     alignment is <= 8. A 16-byte payload then gives the compact 24-byte entry.
@@ -47,8 +47,6 @@ extern "C" {
  * Both stay fixed for the lifetime of the list.
  *
  * Restrictions:
- * - az_array_list_init must be called exactly once per instance, on a fresh one; re-initializing
- *   a live list leaks its content.
  * - Any mutation (append, insert, set_element, remove, clear - and growth, which reallocates the
  *   entry array) makes outstanding element pointers stale. Do not hold elem_impl/elem_inst or
  *   get_element results across mutations.
@@ -56,6 +54,8 @@ extern "C" {
  * The collection and list interfaces access elements.
  */
 struct _AZArrayList {
+    AZReference reference;
+
     unsigned int elem_type;
     /* Entry layout, set at init - see the layout notes above */
     unsigned int entry_size;
@@ -68,8 +68,8 @@ struct _AZArrayList {
 };
 
 struct _AZArrayListClass {
-	/* Plain class - the list interface is implemented, not subclassed */
-	AZClass klass;
+	/* The list interface is implemented, not subclassed */
+	AZReferenceClass klass;
 	AZListImplementation list_impl;
     unsigned int default_size;
 };
@@ -79,23 +79,18 @@ extern AZArrayListClass *AZArrayListKlass;
 unsigned int az_array_list_get_type (void);
 
 /**
- * @brief Initialize and configure a fresh list instance
+ * @brief Create and configure a new list instance
  *
- * The custom init frontend (the generic az_instance_init takes no arguments); the instance is
- * discarded with the generic az_instance_finalize. Calls az_instance_init itself.
- *
- * @param alist the list instance (fresh, not previously initialized)
  * @param el_type the element type (all its subtypes are accepted)
  * @param elem_size the element storage size (0 or < 16 reserves 16, larger rounded up to 16)
- * @return AZ_OK or an error code
+ * @return the new list (refcount 1), or NULL on invalid arguments or allocation failure
  */
-int az_array_list_init(AZArrayList *alist, unsigned int el_type, unsigned int elem_size);
+AZArrayList *az_array_list_new(unsigned int el_type, unsigned int elem_size);
 
-static inline void
-az_array_list_delete(AZArrayList *alist)
-{
-	az_instance_delete(AZ_TYPE_ARRAY_LIST, alist);
-}
+/**
+ * @brief Drop a reference (destroys the list when the last reference goes)
+ */
+void az_array_list_unref(AZArrayList *alist);
 
 /**
  * @brief Number of elements

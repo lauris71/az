@@ -16,6 +16,7 @@ typedef uint64_t (*AZHashMapHashFunc) (const AZImplementation *key_impl, const v
 typedef unsigned int (*AZHashMapEqualFunc) (const AZImplementation *lhs_impl, const void *lhs_inst, const AZImplementation *rhs_impl, const void *rhs_inst);
 
 #include <az/collections/map.h>
+#include <az/reference.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,13 +25,14 @@ extern "C" {
 /**
  * @brief A map implementation based on a hash table.
  *
- * It is a final block type, thus intended to be contained in other instances. If the containers
- * want to present the map interface they have to forward it themselves.
+ * It is a final reference type: instances are created with az_hash_map_new (refcount born at 1)
+ * and released with az_hash_map_unref. If the containers want to present the map interface they
+ * have to forward it themselves.
  *
- * A fresh instance is initialized and configured in one call (az_hash_map_init) with the key and
+ * A fresh instance is created and configured in one call (az_hash_map_new) with the key and
  * value types, key and value storage sizes, root size, seed and optional hash/equal overrides
- * (NULL selects the defaults az_instance_hash/az_instance_is_identical). The map is discarded
- * with the generic az_instance_finalize. It allocates 3 * root size entry slots initially,
+ * (NULL selects the defaults az_instance_hash/az_instance_is_identical). It allocates 3 * root
+ * size entry slots initially,
  * reallocating automatically if full. The reallocation is slow - involving re-hashing and
  * shuffling all entries - thus if the approximate entry count is known the root size should be
  * set accordingly.
@@ -42,8 +44,6 @@ extern "C" {
  * need to outlive the call. All methods reject instances outside the declared key/value types.
  *
  * Restrictions:
- * - az_hash_map_init must be called exactly once per instance, on a fresh one; re-initializing a
- *   live map leaks its content.
  * - Any mutation (insert, remove, remove_all, clear - and growth, which reallocates and shuffles
  *   the table) makes outstanding iterators stale. Do not mutate while iterating. The forall and
  *   remove_all callbacks must not mutate the map.
@@ -57,6 +57,8 @@ extern "C" {
  *
  */
 struct _AZHashMap {
+    AZReference reference;
+
     uint64_t size;
 
     unsigned int key_type;
@@ -77,19 +79,15 @@ struct _AZHashMap {
 };
 
 struct _AZHashMapClass {
-	AZClass klass;
+	AZReferenceClass klass;
     AZMapImplementation map_impl;
 };
 
 unsigned int az_hash_map_get_type (void);
 
 /**
- * @brief Initialize and configure a fresh map instance
+ * @brief Create and configure a new map instance
  *
- * The custom init frontend (the generic az_instance_init takes no arguments); the instance is
- * discarded with the generic az_instance_finalize. Calls az_instance_init itself.
- *
- * @param hmap the map instance (fresh, not previously initialized)
  * @param hash key hash function, or NULL for az_instance_hash
  * @param equal key equality function, or NULL for az_instance_is_identical
  * @param key_type the key type (all its subtypes are accepted)
@@ -98,9 +96,14 @@ unsigned int az_hash_map_get_type (void);
  * @param seed the hash seed
  * @param key_size the key storage size (0 or < 16 reserves 16, larger rounded up to 16)
  * @param val_size the value storage size (0 or < 16 reserves 16, larger rounded up to 16)
- * @return AZ_OK or an error code
+ * @return the new map (refcount 1), or NULL on invalid arguments or allocation failure
  */
-int az_hash_map_init(AZHashMap *hmap, AZHashMapHashFunc hash, AZHashMapEqualFunc equal, unsigned int key_type, unsigned int val_type, unsigned int root_size, uint64_t seed, unsigned int key_size, unsigned int val_size);
+AZHashMap *az_hash_map_new(AZHashMapHashFunc hash, AZHashMapEqualFunc equal, unsigned int key_type, unsigned int val_type, unsigned int root_size, uint64_t seed, unsigned int key_size, unsigned int val_size);
+
+/**
+ * @brief Drop a reference (destroys the map when the last reference goes)
+ */
+void az_hash_map_unref(AZHashMap *hmap);
 
 /**
  * @brief Insert or replace the value for the given key
