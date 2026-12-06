@@ -16,6 +16,9 @@ extern "C" {
 #endif
 
 #define AZ_FIELD_FLAG_FINAL 0b01
+/* Declared type/signature is a template (contains type variable references)
+ * and must be specialized against the query typecode before use */
+#define AZ_FIELD_FLAG_GENERIC 0b010
 
 enum AZFieldSpec {
 	AZ_FIELD_INSTANCE = 0,
@@ -55,18 +58,21 @@ enum AZFieldWriteSpec {
 #define AZ_FIELD_MASK_WRITE 0x3
 #define AZ_FIELD_SHIFT_WRITE 21
 
-#define AZ_FIELD_IS_FUNCTION(f) ((f)->signature)
+/* A function field declares its signature as the type (a function-signature
+ * typecode); a plain AZ_TYPE_FUNCTION type is an unsigned function slot */
+#define AZ_FIELD_IS_FUNCTION(f) (AZ_TYPE_IS_SIGNATURE ((f)->type) && (az_type_get_head_type ((f)->type) == AZ_TYPE_FUNCTION))
 #define AZ_FIELD_IS_FINAL(f) ((f)->flags & AZ_FIELD_FLAG_FINAL)
+#define AZ_FIELD_IS_GENERIC(f) ((f)->flags & AZ_FIELD_FLAG_GENERIC)
 #define AZ_FIELD_SPEC(f) (((f)->flags >> AZ_FIELD_SHIFT_SPEC) & AZ_FIELD_MASK_SPEC)
 #define AZ_FIELD_READ(f) (((f)->flags >> AZ_FIELD_SHIFT_READ) & AZ_FIELD_MASK_READ)
 #define AZ_FIELD_WRITE(f) (((f)->flags >> AZ_FIELD_SHIFT_WRITE) & AZ_FIELD_MASK_WRITE)
 
 struct _AZField {
 	AZString *key;
+	/* The declared type: a plain typecode or, for a function with a declared
+	 * signature, the interned function-signature typecode */
 	uint32_t type;
 	uint32_t flags;
-	/* Signature for functions */
-	const AZFunctionSignature *signature;
 	union {
 		struct {
 			/* Offset in instance/implementation/class */
@@ -104,13 +110,6 @@ void az_field_setup_stored (AZField *prop, const unsigned char *key, unsigned in
 void az_field_setup_method (AZField *prop, const unsigned char *key, unsigned int type, unsigned int is_final,
 	unsigned int spec, unsigned int read, unsigned int write);
 
-void az_field_setup_function (AZField *prop, const unsigned char *key, unsigned int is_final,
-	unsigned int spec, unsigned int read, unsigned int write, const AZFunctionSignature *sig,
-	const AZImplementation *impl, void *inst);
-
-void az_field_setup_function_packed (AZField *prop, const unsigned char *key, unsigned int is_final,
-	unsigned int spec, unsigned int read, unsigned int write, const AZFunctionSignature *sig, unsigned int offset);
-
 /*
  * Property specification (class construction)
  */
@@ -123,11 +122,6 @@ void az_class_define_property_packed (AZClass *klass, unsigned int idx, const ui
 void az_class_define_property (AZClass *klass, unsigned int idx, const unsigned char *key, unsigned int type,
 	unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write, unsigned int offset,
 	const AZImplementation *impl, void *inst);
-void az_class_define_property_function_val (AZClass *klass, unsigned int idx, const unsigned char *key,
-	unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write,
-	const AZFunctionSignature *sig, const AZImplementation *impl, void *inst);
-void az_class_define_property_function_packed (AZClass *klass, unsigned int idx, const unsigned char *key,
-	unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write, unsigned int offset, const AZFunctionSignature *sig);
 
 
 #ifdef __cplusplus

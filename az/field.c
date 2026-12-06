@@ -16,6 +16,7 @@
 #include <az/field.h>
 #include <az/packed-value.h>
 #include <az/private.h>
+#include <az/signature.h>
 #include <az/extend.h>
 
 void az_field_setup_value (AZField *prop, const uint8_t *key, unsigned int type, unsigned int is_final,
@@ -32,6 +33,7 @@ void az_field_setup_value (AZField *prop, const uint8_t *key, unsigned int type,
 	prop->key = az_string_new (key);
 	prop->type = type;
 	if (is_final) prop->flags |= AZ_FIELD_FLAG_FINAL;
+	if (az_type_is_generic (type)) prop->flags |= AZ_FIELD_FLAG_GENERIC;
 	prop->flags |= ((spec & AZ_FIELD_MASK_SPEC) << AZ_FIELD_SHIFT_SPEC);
 	prop->flags |= ((read & AZ_FIELD_MASK_READ) << AZ_FIELD_SHIFT_READ);
 	prop->flags |= ((write & AZ_FIELD_MASK_WRITE) << AZ_FIELD_SHIFT_WRITE);
@@ -51,13 +53,17 @@ void az_field_setup_stored (AZField *prop, const uint8_t *key, unsigned int type
 	arikkei_return_if_fail (key != NULL);
 	arikkei_return_if_fail (type != AZ_TYPE_NONE);
 	arikkei_return_if_fail (!((write != AZ_FIELD_WRITE_NONE) && is_final));
-	arikkei_return_if_fail (!impl || (az_type_is_assignable_to(AZ_IMPL_TYPE(impl), type)));
+	/* A declared signature is matched at its head (e.g. the function
+	 * interface for function fields); the precise signature is the
+	 * set-path assignability check */
+	arikkei_return_if_fail (!impl || (az_type_is_assignable_to(AZ_IMPL_TYPE(impl), AZ_TYPE_IS_SIGNATURE (type) ? az_type_get_head_type (type) : type)));
 	arikkei_return_if_fail (read == AZ_FIELD_READ_STORED_STATIC);
 	arikkei_return_if_fail (write == AZ_FIELD_WRITE_NONE);
 #endif
 	prop->key = az_string_new (key);
 	prop->type = type;
 	if (is_final) prop->flags |= AZ_FIELD_FLAG_FINAL;
+	if (az_type_is_generic (type)) prop->flags |= AZ_FIELD_FLAG_GENERIC;
 	prop->flags |= ((spec & AZ_FIELD_MASK_SPEC) << AZ_FIELD_SHIFT_SPEC);
 	prop->flags |= ((read & AZ_FIELD_MASK_READ) << AZ_FIELD_SHIFT_READ);
 	prop->flags |= ((write & AZ_FIELD_MASK_WRITE) << AZ_FIELD_SHIFT_WRITE);
@@ -81,39 +87,10 @@ void az_field_setup_method (AZField *prop, const uint8_t *key, unsigned int type
 	prop->key = az_string_new (key);
 	prop->type = type;
 	if (is_final) prop->flags |= AZ_FIELD_FLAG_FINAL;
+	if (az_type_is_generic (type)) prop->flags |= AZ_FIELD_FLAG_GENERIC;
 	prop->flags |= ((spec & AZ_FIELD_MASK_SPEC) << AZ_FIELD_SHIFT_SPEC);
 	prop->flags |= ((read & AZ_FIELD_MASK_READ) << AZ_FIELD_SHIFT_READ);
 	prop->flags |= ((write & AZ_FIELD_MASK_WRITE) << AZ_FIELD_SHIFT_WRITE);
-}
-
-void az_field_setup_function (AZField *field, const uint8_t *key, unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write, const AZFunctionSignature *sig,
-	const AZImplementation *impl, void *inst)
-{
-	if ((read == AZ_FIELD_READ_VALUE) || (read == AZ_FIELD_READ_PACKED)) {
-		// fixme: Cannot happen?
-		az_field_setup_value (field, key, AZ_TYPE_FUNCTION, is_final, spec, read, write, 0);
-	} else if (read == AZ_FIELD_READ_METHOD) {
-		// fixme: Cannot happen
-		az_field_setup_method (field, key, AZ_TYPE_FUNCTION, is_final, spec, read, write);
-	} else {
-		az_field_setup_stored (field, key, AZ_TYPE_FUNCTION, is_final, spec, read, write, impl, inst);
-	}
-	field->signature = sig;
-}
-
-void az_field_setup_function_packed (AZField *field, const uint8_t *key, unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write,
-	const AZFunctionSignature *sig, unsigned int offset)
-{
-	if ((read == AZ_FIELD_READ_VALUE) || (read == AZ_FIELD_READ_PACKED)) {
-		az_field_setup_value (field, key, AZ_TYPE_FUNCTION, is_final, spec, read, write, offset);
-	} else if (read == AZ_FIELD_READ_METHOD) {
-		// fixme: Cannot happen
-		az_field_setup_method (field, key, AZ_TYPE_FUNCTION, is_final, spec, read, write);
-	} else {
-		// fixme: Cannot happen
-		az_field_setup_stored (field, key, AZ_TYPE_FUNCTION, is_final, spec, read, write, NULL, NULL);
-	}
-	field->signature = sig;
 }
 
 enum {
@@ -123,7 +100,6 @@ enum {
 	FIELD_PROP_SPEC,
 	FIELD_PROP_READ,
 	FIELD_PROP_WRITE,
-	FIELD_PROP_SIGNATURE,
 	FIELD_NUM_PROPS
 };
 
@@ -180,5 +156,4 @@ az_construct_field_class (void)
 	prop->value_type_idx = AZ_TYPE_IDX_UINT32;
 	prop->shift = AZ_FIELD_SHIFT_WRITE;
 	prop->mask_width = AZ_FIELD_MASK_WRITE;
-	az_class_define_property_value(&AZFieldKlass, FIELD_PROP_SIGNATURE, (const uint8_t *) "signature", AZ_TYPE_FUNCTION_SIGNATURE, 1, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_NONE, ARIKKEI_OFFSET(AZField, signature));
 }

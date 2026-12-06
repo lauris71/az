@@ -310,7 +310,13 @@ az_value_fits_type (const AZImplementation *impl, const void *inst, unsigned int
 		return (type == AZ_TYPE_ANY) ? AZ_OK : AZ_NULL_VALUE;
 	}
 	unsigned int vtype = AZ_IMPL_TYPE (impl);
-	if (!az_type_is_a (vtype, type)) return AZ_INVALID_TYPE;
+	/* The fit may be established by the instance's inherent signature (the
+	 * instantiation naming of a parameterized instance) */
+	if (!az_instance_is_a (impl, inst, type)) {
+		/* Implements only applies to interface slot types; a primitive slot
+		 * accepts only its own (or a supertype) representation */
+		if (!AZ_TYPE_IS_INTERFACE (type) || !az_instance_implements (impl, inst, type)) return AZ_INVALID_TYPE;
+	}
 	if (!inst && !AZ_TYPE_IS_BLOCK (vtype)) return AZ_NULL_VALUE;
 	return AZ_OK;
 }

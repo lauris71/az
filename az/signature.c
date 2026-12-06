@@ -93,6 +93,12 @@ az_signature_to_string (const AZSignature *sig, uint8_t *d, uint64_t d_len)
 {
 	/* Nothing is written when destination is NULL */
 	if (!d) d_len = 0;
+	if (AZ_SIGNATURE_IS_VAR (sig)) {
+		/* Type variable reference: %index */
+		uint8_t buf[16];
+		snprintf ((char *) buf, sizeof (buf), "%%%u", (unsigned int) sig->params[0]);
+		return arikkei_strncpy (d, d_len, buf);
+	}
 	uint64_t len = 0, l = 0;
 	len += arikkei_strncpy (d + l, d_len - l, AZ_CLASS_FROM_TYPE (sig->head_type)->name);
 	l = (len <= d_len) ? len : d_len;
@@ -160,6 +166,14 @@ az_init_signature_class (void)
 #endif
 	az_class_new_with_value(&AZSignatureKlass);
     arikkei_dict_setup(&sig_dict, 701);
+	/* Reserve the first AZ_VAR_COUNT signature slots for the VAR
+	 * pseudo-signatures (docs/type-signature-migration.md, Phase 4.1):
+	 * pre-intern them before any other interning so the AZ_TYPE_VAR(i)
+	 * literals name the canonical nodes */
+	for (unsigned int i = 0; i < AZ_VAR_COUNT; i++) {
+		uint32_t vtype = az_signature_get_var (i);
+		arikkei_return_if_fail (vtype == AZ_TYPE_VAR (i));
+	}
 }
 
 #define SIGNATURE_POOL_SIZE 4096
@@ -223,6 +237,8 @@ sig_table_grow (void)
 static uint32_t
 signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t *params)
 {
+	/* Pseudo-signatures (VAR and friends) have no class and no parent */
+	if (head == AZ_TYPE_NONE) return 0;
 	const AZClass *klass = AZ_CLASS_FROM_TYPE (head);
 	const AZClass *pklass = klass->parent;
 	if (!pklass) return 0;
@@ -242,20 +258,47 @@ signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t 
 }
 
 static AZFunctionSignature *
-signature_new_from_template(const AZFunctionSignature *sig)
+signature_new_from_template(AZFunctionSignature *sig)
 {
 	/*
 	 * Fixed-arity check at the interning choke point (every interned node
 	 * passes through here, so the dict hash/equal stay purely structural).
 	 * The declared arity is the head's AZClassGenerics::n_params (0 = not
 	 * parameterizable); the function head is the variable-arity unchecked
-	 * path (ret + optional this + args).
+	 * path (ret + optional this + args). Pseudo-signature heads
+	 * (AZ_TYPE_NONE) have no class and no arity.
 	 */
-	if (sig->head_type != AZ_TYPE_FUNCTION) {
+	if ((sig->head_type != AZ_TYPE_FUNCTION) && (sig->head_type != AZ_TYPE_NONE)) {
 		const AZClass *klass = AZ_CLASS_FROM_TYPE (sig->head_type);
 		const AZClassGenerics *generics = az_class_generics (klass);
 		arikkei_return_val_if_fail (sig->n_params == (generics ? generics->n_params : 0), NULL);
 	}
+	/*
+	 * AZ_SIGNATURE_FLAG_GENERIC is derived structure, not caller state: a
+	 * node is generic iff it is or contains a variable reference. The value
+	 * is recomputed canonically before hashing so equal shapes intern
+	 * together regardless of the passed flags.
+	 */
+	uint16_t gen_flags = sig->sig_flags & (uint16_t) ~AZ_SIGNATURE_FLAG_GENERIC;
+	if (sig->sig_flags & AZ_SIGNATURE_FLAG_VAR) {
+		gen_flags |= AZ_SIGNATURE_FLAG_GENERIC;
+	} else {
+		for (unsigned int i = 0; i < sig->n_params; i++) {
+			uint32_t p = sig->params[i];
+			if (az_type_is_var (p)) {
+				gen_flags |= AZ_SIGNATURE_FLAG_GENERIC;
+				break;
+			}
+			if (p & AZ_FLAG_SIGNATURE) {
+				const AZSignature *psig = az_signature_from_type (p);
+				if (psig && AZ_SIGNATURE_IS_GENERIC (psig)) {
+					gen_flags |= AZ_SIGNATURE_FLAG_GENERIC;
+					break;
+				}
+			}
+		}
+	}
+	sig->sig_flags = gen_flags;
     /* Recursive interning (mapped parents) happens outside the lock */
     uint32_t parent_type = signature_parent_type (sig->head_type, sig->n_params, sig->params);
     AZ_SIGNATURE_LOCK();
@@ -317,6 +360,34 @@ az_signature_get_type_va (unsigned int head_type, unsigned int flags, unsigned i
 	return az_signature_get_type (head_type, flags, n_params, params);
 }
 
+uint32_t
+az_signature_get_var (unsigned int idx)
+{
+	uint32_t params[1] = { idx };
+	return az_signature_get_type (AZ_TYPE_NONE, AZ_SIGNATURE_FLAG_VAR, 1, params);
+}
+
+unsigned int
+az_type_is_var (unsigned int type)
+{
+	if (!(type & AZ_FLAG_SIGNATURE)) return 0;
+	/* Fast path: the reserved slots hold exactly the plain VAR nodes */
+	if (AZ_TYPE_SLOT (type) < AZ_VAR_COUNT) return 1;
+	const AZSignature *sig = az_signature_from_type (type);
+	return (sig && AZ_SIGNATURE_IS_VAR (sig)) ? 1 : 0;
+}
+
+unsigned int
+az_type_is_generic (unsigned int type)
+{
+	if (!(type & AZ_FLAG_SIGNATURE)) return 0;
+	/* Fast path: the reserved slots hold exactly the plain VAR nodes,
+	 * and every VAR node is generic */
+	if (AZ_TYPE_SLOT (type) < AZ_VAR_COUNT) return 1;
+	const AZSignature *sig = az_signature_from_type (type);
+	return (sig && AZ_SIGNATURE_IS_GENERIC (sig)) ? 1 : 0;
+}
+
 const AZSignature *
 az_signature_from_type (unsigned int type)
 {
@@ -352,6 +423,8 @@ az_type_get_head_class (unsigned int type)
 		const AZSignature *sig = az_signature_from_type (type);
 		arikkei_return_val_if_fail (sig != NULL, NULL);
 		type = sig->head_type;
+		/* Pseudo-signatures (VAR and friends) have no head class */
+		if (type == AZ_TYPE_NONE) return NULL;
 	}
 	return AZ_CLASS_FROM_TYPE (type);
 }

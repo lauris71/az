@@ -309,6 +309,22 @@ az_class_post_init (AZClass *klass)
 #endif
 }
 
+/* Every VAR|i in a declared type must index the declaring class's own
+ * parameters (Phase 4.2: variables are legal only in declarations of
+ * generic classes) */
+static unsigned int
+declaration_vars_fit (unsigned int type, unsigned int n_params)
+{
+	if (!(type & AZ_FLAG_SIGNATURE)) return 1;
+	const AZSignature *sig = az_signature_from_type (type);
+	if (!sig) return 1;
+	if (AZ_SIGNATURE_IS_VAR (sig)) return (sig->params[0] < n_params);
+	for (unsigned int i = 0; i < sig->n_params; i++) {
+		if (!declaration_vars_fit (sig->params[i], n_params)) return 0;
+	}
+	return 1;
+}
+
 AZField *az_class_define_property_value (AZClass *klass, unsigned int idx, const uint8_t *key, unsigned int type,
 	unsigned int is_final, unsigned int spec, unsigned int write, unsigned int offset)
 {
@@ -319,6 +335,11 @@ AZField *az_class_define_property_value (AZClass *klass, unsigned int idx, const
 	arikkei_return_val_if_fail (type != AZ_TYPE_NONE, NULL);
 	arikkei_return_val_if_fail (!((write != AZ_FIELD_WRITE_NONE) && is_final), NULL);
 #endif
+	if (az_type_is_generic (type)) {
+		const AZClassGenerics *generics = az_class_generics (klass);
+		arikkei_return_val_if_fail (generics != NULL, NULL);
+		arikkei_return_val_if_fail (declaration_vars_fit (type, generics->n_params), NULL);
+	}
 	az_field_setup_value (&klass->props_self[idx], key, type, is_final, spec, AZ_FIELD_READ_VALUE, write, offset);
 	return &klass->props_self[idx];
 }
@@ -333,6 +354,11 @@ void az_class_define_property_packed (AZClass *klass, unsigned int idx, const ui
 	arikkei_return_if_fail (type != AZ_TYPE_NONE);
 	arikkei_return_if_fail (!((write != AZ_FIELD_WRITE_NONE) && is_final));
 #endif
+	if (az_type_is_generic (type)) {
+		const AZClassGenerics *generics = az_class_generics (klass);
+		arikkei_return_if_fail (generics != NULL);
+		arikkei_return_if_fail (declaration_vars_fit (type, generics->n_params));
+	}
 	az_field_setup_value (klass->props_self + idx, key, type, is_final, spec, AZ_FIELD_READ_PACKED, write, offset);
 }
 
@@ -346,8 +372,16 @@ void az_class_define_property (AZClass *klass, unsigned int idx, const unsigned 
 	arikkei_return_if_fail (key != NULL);
 	arikkei_return_if_fail (type != AZ_TYPE_NONE);
 	arikkei_return_if_fail (!((write != AZ_FIELD_WRITE_NONE) && is_final));
-	arikkei_return_if_fail (!impl || (az_type_is_assignable_to(AZ_IMPL_TYPE(impl), type)));
+	/* A declared signature is matched at its head (e.g. the function
+	 * interface for function fields); the precise signature is the
+	 * set-path assignability check */
+	arikkei_return_if_fail (!impl || (az_type_is_assignable_to(AZ_IMPL_TYPE(impl), AZ_TYPE_IS_SIGNATURE (type) ? az_type_get_head_type (type) : type)));
 #endif
+	if (az_type_is_generic (type)) {
+		const AZClassGenerics *generics = az_class_generics (klass);
+		arikkei_return_if_fail (generics != NULL);
+		arikkei_return_if_fail (declaration_vars_fit (type, generics->n_params));
+	}
 	if ((read == AZ_FIELD_READ_VALUE) || (read == AZ_FIELD_READ_INSTANCE) || (read == AZ_FIELD_READ_PACKED)) {
 		az_field_setup_value (klass->props_self + idx, key, type, is_final, spec, read, write, offset);
 	} else if (read == AZ_FIELD_READ_METHOD) {
@@ -358,39 +392,12 @@ void az_class_define_property (AZClass *klass, unsigned int idx, const unsigned 
 }
 
 void
-az_class_define_property_function_val (AZClass *klass, unsigned int idx, const unsigned char *key,
-	unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write,
-	const AZFunctionSignature *sig, const AZImplementation *impl, void *inst)
-{
-#ifdef AZ_SAFETY_CHECKS
-	arikkei_return_if_fail (klass != NULL);
-	arikkei_return_if_fail (idx < klass->n_props_self);
-	arikkei_return_if_fail (key != NULL);
-	arikkei_return_if_fail (!((write != AZ_FIELD_WRITE_NONE) && is_final));
-#endif
-	az_field_setup_function (klass->props_self + idx, key, is_final, spec, read, write, sig, impl, inst);
-}
-
-void
-az_class_define_property_function_packed (AZClass *klass, unsigned int idx, const unsigned char *key,
-	unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write, unsigned int offset, const AZFunctionSignature *sig)
-{
-#ifdef AZ_SAFETY_CHECKS
-	arikkei_return_if_fail (klass != NULL);
-	arikkei_return_if_fail (idx < klass->n_props_self);
-	arikkei_return_if_fail (key != NULL);
-	arikkei_return_if_fail (!((write != AZ_FIELD_WRITE_NONE) && is_final));
-#endif
-	az_field_setup_function_packed (klass->props_self + idx, key, is_final, spec, read, write, sig, offset);
-}
-
-void
 az_class_define_method (AZClass *klass, unsigned int idx, const unsigned char *key, const AZFunctionSignature *sig,
 	int (*invoke) (unsigned int, AZStoreElement *, AZValue *, const AZImplementation **, AZValue *, unsigned int, AZContext *))
 {
 	AZFunctionValue fval;
 	az_function_value_setup (&fval, sig, invoke);
-	az_class_define_property_function_val (klass, idx, key, 1, AZ_FIELD_CLASS, AZ_FIELD_READ_STORED_STATIC, AZ_FIELD_WRITE_NONE, sig,
+	az_class_define_property (klass, idx, key, sig->sig_type, 1, AZ_FIELD_CLASS, AZ_FIELD_READ_STORED_STATIC, AZ_FIELD_WRITE_NONE, 0,
 		(AZImplementation *) az_type_get_class(AZ_TYPE_FUNCTION_VALUE), &fval);
 }
 
@@ -401,7 +408,7 @@ void az_class_define_method_native (AZClass *klass, unsigned int idx, const unsi
 	AZFunctionNative fval;
 	const AZFunctionSignature *sig = az_function_signature_new_with_this(0, AZ_CLASS_TYPE(klass), ret_type, n_args, arg_types);
 	az_function_native_setup (&fval, sig, invoke_vals);
-	az_class_define_property_function_val (klass, idx, key, 1, AZ_FIELD_CLASS, AZ_FIELD_READ_STORED_STATIC, AZ_FIELD_WRITE_NONE, sig,
+	az_class_define_property (klass, idx, key, sig->sig_type, 1, AZ_FIELD_CLASS, AZ_FIELD_READ_STORED_STATIC, AZ_FIELD_WRITE_NONE, 0,
 		(AZImplementation *) az_type_get_class(AZ_TYPE_FUNCTION_NATIVE), &fval);
 }
 
@@ -443,7 +450,7 @@ void az_class_define_static_method_native(AZClass *klass, unsigned int idx, cons
 	AZFunctionNative fval;
 	const AZFunctionSignature *sig = az_function_signature_new(0, ret_type, n_args, arg_types);
 	az_function_native_setup (&fval, sig, invoke_vals);
-	az_class_define_property_function_val (klass, idx, key, 1, AZ_FIELD_CLASS, AZ_FIELD_READ_STORED_STATIC, AZ_FIELD_WRITE_NONE, sig,
+	az_class_define_property (klass, idx, key, sig->sig_type, 1, AZ_FIELD_CLASS, AZ_FIELD_READ_STORED_STATIC, AZ_FIELD_WRITE_NONE, 0,
 		(AZImplementation *) az_type_get_class(AZ_TYPE_FUNCTION_NATIVE), &fval);
 }
 
@@ -549,7 +556,7 @@ az_lookup_function_default (const AZClass *klass, const AZImplementation *impl, 
 #endif
 	for (uint16_t i = 0; i < klass->n_props_self; i++) {
 		if (az_string_equals(key, klass->props_self[i].key) && AZ_FIELD_IS_FUNCTION(&klass->props_self[i])) {
-			const AZFunctionSignature *prop_sig = klass->props_self[i].signature;
+			const AZFunctionSignature *prop_sig = az_signature_from_type (klass->props_self[i].type);
 #ifdef VERBOSE
 			fprintf(stderr, "    (");
 			for (unsigned int j = 0; j < prop_sig->n_args; j++) {
@@ -602,16 +609,18 @@ az_lookup_function_default (const AZClass *klass, const AZImplementation *impl, 
 }
 
 int
-az_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, const AZFunctionSignature *sig, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
+az_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
 {
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (key != NULL, AZ_NULL_VALUE);
+	const AZFunctionSignature *sig = az_signature_from_type (sig_type);
+	arikkei_return_val_if_fail (sig != NULL, AZ_NULL_VALUE);
 	const AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
 	/* Delegating classes answer for their content first, own members are the fallback */
 	if (klass->delegate_idx) {
 		const AZClassDelegate *delegate = az_delegates[klass->delegate_idx];
 		if (delegate->lookup_function) {
-			int result = delegate->lookup_function (impl, inst, key, sig, def_class, sub_impl, sub_inst);
+			int result = delegate->lookup_function (impl, inst, key, sig_type, def_class, sub_impl, sub_inst);
 			if (result >= 0) return result;
 		}
 	}

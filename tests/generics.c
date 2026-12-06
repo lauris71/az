@@ -26,6 +26,7 @@
 #include <az/collections/hash-set.h>
 #include <az/collections/map.h>
 #include <az/classes/value-array.h>
+#include <az/field.h>
 #include <az/reference-of.h>
 
 #include "unity/unity.h"
@@ -44,6 +45,9 @@ typedef struct {
 
 static unsigned int gcoll_type = 0, gmap_type = 0, gcont_type = 0, gsub_type = 0, gother_type = 0;
 static unsigned int gcov_type = 0, gcontra_type = 0;
+/* Declaration validation toys (Phase 4.2) */
+static unsigned int gprops_type = 0, gplain_type = 0;
+static uint32_t gprop_ok_type = 0, gprop_bad_type = 0;
 
 static const AZClassGenerics gcoll_generics = {
 	.n_params = 1,
@@ -140,6 +144,22 @@ gcontra_class_init (AZClass *klass)
 }
 
 static void
+gprops_class_init (AZClass *klass)
+{
+	/* Generics first: property declarations validate against them */
+	klass->generic_idx = (uint16_t) az_register_generics (&gmap_generics);
+	az_class_define_property_value (klass, 0, (const uint8_t *) "ok", gprop_ok_type, 1, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_NONE, 0);
+	az_class_define_property_value (klass, 1, (const uint8_t *) "bad", gprop_bad_type, 1, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_NONE, 0);
+}
+
+static void
+gplain_class_init (AZClass *klass)
+{
+	/* Rejected: a generic declaration needs a generic class */
+	az_class_define_property_value (klass, 0, (const uint8_t *) "bad", gprop_ok_type, 1, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_NONE, 0);
+}
+
+static void
 generic_toys_init (void)
 {
 	if (gcoll_type) return;
@@ -160,6 +180,13 @@ generic_toys_init (void)
 		sizeof (AZClass), sizeof (uint32_t), AZ_FLAG_FINAL, 0, 0, gcov_class_init, NULL, NULL));
 	TEST_ASSERT_NOT_NULL (az_register_type (&gcontra_type, (const unsigned char *) "gcontra", AZ_TYPE_STRUCT,
 		sizeof (AZClass), sizeof (uint32_t), AZ_FLAG_FINAL, 0, 0, gcontra_class_init, NULL, NULL));
+	/* Declaration validation toys (Phase 4.2) */
+	gprop_ok_type = az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_VAR (0), AZ_TYPE_VAR (1) });
+	gprop_bad_type = az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_VAR (5), AZ_TYPE_VAR (1) });
+	TEST_ASSERT_NOT_NULL (az_register_type (&gprops_type, (const unsigned char *) "gprops", AZ_TYPE_STRUCT,
+		sizeof (AZClass), sizeof (uint32_t), AZ_FLAG_FINAL, 0, 2, gprops_class_init, NULL, NULL));
+	TEST_ASSERT_NOT_NULL (az_register_type (&gplain_type, (const unsigned char *) "gplain", AZ_TYPE_STRUCT,
+		sizeof (AZClass), sizeof (uint32_t), AZ_FLAG_FINAL, 0, 1, gplain_class_init, NULL, NULL));
 }
 
 void
@@ -167,6 +194,15 @@ test_generics (void)
 {
 	az_init ();
 	generic_toys_init ();
+
+	/* Declaration validation (Phase 4.2): variables index the class's own
+	 * parameters; out-of-range variables and generic declarations on
+	 * non-generic classes are rejected (the field slot stays empty) */
+	AZClass *gprops_klass = AZ_CLASS_FROM_TYPE (gprops_type);
+	TEST_ASSERT_EQUAL_UINT (gprop_ok_type, gprops_klass->props_self[0].type);
+	TEST_ASSERT_TRUE (AZ_FIELD_IS_GENERIC (&gprops_klass->props_self[0]));
+	TEST_ASSERT_EQUAL_UINT (0, gprops_klass->props_self[1].type);
+	TEST_ASSERT_EQUAL_UINT (0, AZ_CLASS_FROM_TYPE (gplain_type)->props_self[0].type);
 
 	/* Signature interning: structural, per-head */
 	uint32_t gcoll_i32 = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
@@ -430,6 +466,26 @@ test_collections (void)
 	TEST_ASSERT_NOT_NULL (fresh);
 	TEST_ASSERT_EQUAL_UINT (0, az_instance_get_signature (AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), fresh));
 	az_hash_map_unref (fresh);
+
+	/* Instance-level queries resolve the inherent signature: an instance
+	 * answers its instantiation, not just the family class */
+	AZHashMap *qmap = az_hash_map_new (coll_test_hash, coll_test_equal, AZ_TYPE_STRING, AZ_TYPE_INT32, 8, 0, 0, 0);
+	TEST_ASSERT_NOT_NULL (qmap);
+	const AZImplementation *qmap_impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP);
+	/* The family class alone does not answer for the instantiation ... */
+	TEST_ASSERT_FALSE (az_type_is_a (AZ_TYPE_HASH_MAP, hmap_si));
+	/* ... but the instance does */
+	TEST_ASSERT_TRUE (az_instance_is_a (qmap_impl, qmap, hmap_si));
+	TEST_ASSERT_TRUE (az_instance_implements (qmap_impl, qmap, map_si));
+	TEST_ASSERT_TRUE (az_instance_implements (qmap_impl, qmap, coll_i32));
+	TEST_ASSERT_FALSE (az_instance_implements (qmap_impl, qmap, coll_str));
+	TEST_ASSERT_FALSE (az_instance_implements (qmap_impl, qmap, map_is));
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_value_fits_type (qmap_impl, qmap, map_si));
+	TEST_ASSERT_EQUAL_INT (AZ_INVALID_TYPE, az_value_fits_type (qmap_impl, qmap, coll_str));
+	/* A typed null answers for the type itself only (a null box does not dig) */
+	TEST_ASSERT_TRUE (az_instance_is_a (qmap_impl, NULL, AZ_TYPE_HASH_MAP));
+	TEST_ASSERT_FALSE (az_instance_is_a (qmap_impl, NULL, hmap_si));
+	az_hash_map_unref (qmap);
 
 	/* Mutation through the interface virtuals; the verbs follow the slot
 	 * handle (set: add/remove on the element, map: set/remove on the key,

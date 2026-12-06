@@ -54,7 +54,7 @@ typedef int (*AZInterfaceForeachFunc) (const AZImplementation *iface_impl, void 
  * @return the property index in def_class or error code
  */
 int az_lookup_property (const AZImplementation *impl, void *inst, const AZString *key, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst);
-int az_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, const AZFunctionSignature *sig, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst);
+int az_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst);
 
 /**
  * @brief Iterate over all visible properties of an instance or type
@@ -110,7 +110,7 @@ int az_foreach_interface (const AZImplementation *impl, void *inst, AZInterfaceF
  * @return AZ_OK or error code
  */
 int az_get_property_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size);
-int az_get_function_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, const AZFunctionSignature *sig, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size);
+int az_get_function_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, unsigned int sig_type, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size);
 /**
  * @brief Set property by key and instance
  * 

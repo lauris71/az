@@ -26,7 +26,28 @@ enum AZSignatureFlags {
 	 * 
 	 * The last argument type is the type of variadic arguments (0 or more)
 	 */
-	AZ_SIGNATURE_FLAG_VA_ARGS = 2
+	AZ_SIGNATURE_FLAG_VA_ARGS = 2,
+	/**
+	 * @brief Type variable reference (pseudo-signature)
+	 * 
+	 * A variable reference is not a class signature: head_type is AZ_TYPE_NONE
+	 * and params[0] is the variable index. Signature slots 0..AZ_VAR_COUNT-1
+	 * are reserved for the plain variables, so AZ_TYPE_VAR(i) are compile-time
+	 * literals; larger indices intern at regular slots and are discriminated
+	 * by this flag (head_type == AZ_TYPE_NONE is only the coarse 'not a class
+	 * signature' test - future pseudo-signatures may share it).
+	 */
+	AZ_SIGNATURE_FLAG_VAR = 4,
+	/**
+	 * @brief Signature is a template (is or contains a type variable reference)
+	 * 
+	 * Derived at interning - a node is generic iff it is or contains a VAR
+	 * reference - and recomputed canonically, so callers cannot forge or
+	 * suppress it. A generic signature is not a complete type: it must be
+	 * specialized against a query typecode's parameters before it is used as
+	 * a value, instance or property type (leak detection at the boundaries).
+	 */
+	AZ_SIGNATURE_FLAG_GENERIC = 8
 };
 
 #define AZ_SIGNATURE_SIZE(sig) (sizeof(AZFunctionSignature) + ((sig)->n_params) * 4)
@@ -40,6 +61,8 @@ enum AZSignatureFlags {
 #define AZ_SIGNATURE_RET_TYPE(sig) ((sig)->params[0])
 #define AZ_SIGNATURE_IS_PURE(sig) (((sig)->sig_flags & AZ_SIGNATURE_FLAG_PURE) != 0)
 #define AZ_SIGNATURE_IS_VA_ARGS(sig) (((sig)->sig_flags & AZ_SIGNATURE_FLAG_VA_ARGS) != 0)
+#define AZ_SIGNATURE_IS_VAR(sig) (((sig)->sig_flags & AZ_SIGNATURE_FLAG_VAR) != 0)
+#define AZ_SIGNATURE_IS_GENERIC(sig) (((sig)->sig_flags & AZ_SIGNATURE_FLAG_GENERIC) != 0)
 /* Number of fixed arguments (excludes the varargs tail type) */
 #define AZ_SIGNATURE_N_FIXED_ARGS(sig) (AZ_SIGNATURE_N_ARGS(sig) - (AZ_SIGNATURE_IS_VA_ARGS(sig) ? 1u : 0u))
 /* Type of the varargs tail (VA_ARGS signatures only) */
@@ -74,6 +97,18 @@ struct _AZSignature {
  * @return the signature typecode, or 0 on error
  */
 uint32_t az_signature_get_type (unsigned int head_type, unsigned int flags, unsigned int n_params, const uint32_t *params);
+
+/**
+ * @brief Get the typecode of a type variable reference
+ *
+ * Canonical for idx < AZ_VAR_COUNT (the reserved literals, no interning
+ * cost); larger indices intern a pseudo-signature node at a regular slot
+ * (AZ_SIGNATURE_FLAG_VAR, head_type AZ_TYPE_NONE, params[0] = idx).
+ *
+ * @param idx the variable index
+ * @return the variable reference typecode
+ */
+uint32_t az_signature_get_var (unsigned int idx);
 
 /**
  * @brief Get the typecode of a signature, interning it if needed (varargs)

@@ -82,11 +82,11 @@ boxed_value_delegate_lookup_property (const AZImplementation *impl, void *inst, 
 }
 
 static int
-boxed_value_delegate_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, const AZFunctionSignature *sig, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
+boxed_value_delegate_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
 {
 	if (!inst) return AZ_NULL_VALUE;
 	AZBoxedValue *boxed = (AZBoxedValue *) inst;
-	return az_lookup_function (&boxed->klass->impl, &boxed->val, key, sig, def_class, sub_impl, sub_inst);
+	return az_lookup_function (&boxed->klass->impl, &boxed->val, key, sig_type, def_class, sub_impl, sub_inst);
 }
 
 static int

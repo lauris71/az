@@ -160,12 +160,12 @@ reference_of_delegate_lookup_property (const AZImplementation *impl, void *inst,
 }
 
 static int
-reference_of_delegate_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, const AZFunctionSignature *sig, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
+reference_of_delegate_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
 {
 	const AZReferenceOfClass *ref_class = (const AZReferenceOfClass *) AZ_CLASS_FROM_IMPL (impl);
 	AZClass *inst_class = AZ_CLASS_FROM_TYPE (ref_class->instance_type);
 	void *content_inst = (inst) ? az_reference_of_get_instance ((AZReferenceOfClass *) ref_class, (AZReferenceOf *) inst) : NULL;
-	return az_lookup_function (&inst_class->impl, content_inst, key, sig, def_class, sub_impl, sub_inst);
+	return az_lookup_function (&inst_class->impl, content_inst, key, sig_type, def_class, sub_impl, sub_inst);
 }
 
 static int

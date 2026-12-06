@@ -56,11 +56,11 @@ boxed_interface_delegate_lookup_property (const AZImplementation *impl, void *in
 }
 
 static int
-boxed_interface_delegate_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, const AZFunctionSignature *sig, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
+boxed_interface_delegate_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
 {
 	if (!inst) return AZ_NULL_VALUE;
 	AZBoxedInterface *boxed = (AZBoxedInterface *) inst;
-	return az_lookup_function (boxed->impl, boxed->inst, key, sig, def_class, sub_impl, sub_inst);
+	return az_lookup_function (boxed->impl, boxed->inst, key, sig_type, def_class, sub_impl, sub_inst);
 }
 
 static int

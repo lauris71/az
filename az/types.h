@@ -96,6 +96,32 @@ AZClass *az_type_get_head_class (unsigned int type);
  * @return the interned signature node, or NULL for plain typecodes and invalid indexes
  */
 const AZSignature *az_signature_from_type (unsigned int type);
+
+/* VAR pseudo-typecodes (docs/type-signature-migration.md, Phase 4.1).
+ * Signature slots 0..AZ_VAR_COUNT-1 are reserved for the plain type
+ * variables, so AZ_TYPE_VAR(i) are compile-time literals; use
+ * az_signature_get_var for indices beyond the reserved range. */
+#define AZ_VAR_COUNT 8
+/* Variable reference typecode literal - valid for idx < AZ_VAR_COUNT */
+#define AZ_TYPE_VAR(idx) (AZ_FLAG_SIGNATURE | (idx))
+/* Variable index of a reserved-range VAR typecode */
+#define AZ_TYPE_VAR_INDEX(type) (AZ_TYPE_SLOT (type))
+/**
+ * @brief Check whether a typecode is a type variable reference
+ *
+ * Fast path for the reserved range, node flag test otherwise (the flag,
+ * not head_type == AZ_TYPE_NONE, discriminates variables from future
+ * pseudo-signatures).
+ */
+unsigned int az_type_is_var (unsigned int type);
+/**
+ * @brief Check whether a typecode is a template (incomplete type)
+ *
+ * True for variable references and signatures containing them. Such a
+ * typecode must be specialized before use as a value, instance or property
+ * type.
+ */
+unsigned int az_type_is_generic (unsigned int type);
 /**
  * @brief Get the implicit signature (companion) of a plain typecode
  *

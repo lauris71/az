@@ -15,6 +15,7 @@
 #include <az/boxed-interface.h>
 #include <az/boxed-value.h>
 #include <az/class.h>
+#include <az/function.h>
 #include <az/primitives.h>
 #include <az/private.h>
 #include <az/reference-of.h>
@@ -227,6 +228,27 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 			}
 		}
 		/* The contained value is never converted */
+		return AZ_CONVERSION_FAILED;
+	}
+	/* A function value converts to a function-signature type by signature
+	 * assignability (the value keeps its own implementation - the declared
+	 * signature is a call-shape constraint, not a representation) */
+	if (AZ_TYPE_IS_SIGNATURE (to_type) && (az_type_get_head_type (to_type) == AZ_TYPE_FUNCTION)) {
+		AZFunctionInstance *fn_inst;
+		const AZFunctionImplementation *fn_impl = (const AZFunctionImplementation *) az_instance_get_interface (src_impl, az_value_get_inst_raw (src_impl, src_val), AZ_TYPE_FUNCTION, (void **) &fn_inst);
+		const AZFunctionSignature *slot_sig = az_signature_from_type (to_type);
+		if (fn_impl && slot_sig) {
+			const AZFunctionSignature *val_sig = az_function_get_signature (fn_impl, fn_inst);
+			if (val_sig && az_function_signature_is_assignable_to (val_sig, slot_sig, 1)) {
+				if (autobox) {
+					az_value_copy (src_impl, dst_impl, dst_val, dst_size, src_val);
+				} else {
+					az_value_copy_raw (src_impl, dst_val, src_val);
+					*dst_impl = src_impl;
+				}
+				return AZ_CONVERSION_EXACT;
+			}
+		}
 		return AZ_CONVERSION_FAILED;
 	}
 	/* Anything can be converted to implemented interface */

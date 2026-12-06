@@ -111,23 +111,31 @@ void az_instance_delete_array (unsigned int type, void *elements, unsigned int n
 /**
  * @brief Check if an instance is of a given type
  * 
- * For boxed values and boxed interfaces the check is performed on the underlying type.
+ * Boxed interfaces are checked as the presented view. Boxed values are not
+ * part of the contract (R2, docs/boxed-api-rules.md) - the caller unboxes
+ * first (az_value_get_inst). A signature target is also matched by the
+ * instance's inherent signature (the instantiation naming of a parameterized
+ * instance), in addition to the nominal type - never instead of it (for
+ * function values the inherent signature is call provenance, not the nominal
+ * type).
  * 
  * @param impl The type implementation
  * @param inst The instance to check
  * @param type The typecode to compare against
  * @return unsigned int 
  */
-unsigned int az_instance_is_a(const AZImplementation *impl, void *inst, unsigned int type);
+unsigned int az_instance_is_a(const AZImplementation *impl, const void *inst, unsigned int type);
 /**
  * @brief Check if an instance implements a given interface
+ * 
+ * Same box rule and inherent-signature rule as az_instance_is_a.
  * 
  * @param impl The type implementation
  * @param inst The instance to check
  * @param type The interface type to check for
  * @return unsigned int 
  */
-unsigned int az_instance_implements(const AZImplementation *impl, void *inst, unsigned int type);
+unsigned int az_instance_implements(const AZImplementation *impl, const void *inst, unsigned int type);
 
 /**
  * @brief Test two instances for identity

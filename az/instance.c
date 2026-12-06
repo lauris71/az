@@ -267,37 +267,52 @@ az_instance_delete_array (unsigned int type, void *elements, unsigned int neleme
 }
 
 unsigned int
-az_instance_is_a(const AZImplementation *impl, void *inst, unsigned int type)
+az_instance_is_a(const AZImplementation *impl, const void *inst, unsigned int type)
 {
 	/* Untyped null has no type */
 	if (!impl) return 0;
-	if ((impl == &AZBoxedValueKlass.klass.impl) && inst) {
-		/* Boxed values are a special case: the underlying type is checked */
-		AZBoxedValue *boxed = (AZBoxedValue *) inst;
-		return az_type_is_a(AZ_CLASS_TYPE(boxed->klass), type);
-	} else if ((impl == &AZBoxedInterfaceKlass.klass.impl) && inst) {
-		/* Boxed interfaces are a special case: the underlying type is checked */
-		AZBoxedInterface *boxed = (AZBoxedInterface *) inst;
-		return az_type_is_a(AZ_IMPL_TYPE(boxed->impl), type);
+	/* Boxed values are not part of the contract - the caller unboxes first
+	 * (R2, docs/boxed-api-rules.md). Boxed interfaces are forwarded to the
+	 * presented view (the box is the only lifecycle-safe handle). */
+	if ((impl == &AZBoxedInterfaceKlass.klass.impl) && inst) {
+		const AZBoxedInterface *boxed = (const AZBoxedInterface *) inst;
+		impl = boxed->impl;
+		inst = boxed->inst;
 	}
 	/* Typed nulls answer for the type itself (a null box does not dig) */
-	return az_type_is_a(AZ_IMPL_TYPE(impl), type);
+	if (az_type_is_a (AZ_IMPL_TYPE (impl), type)) return 1;
+	/* A signature target may also be matched by the instance's inherent
+	 * signature - the instantiation naming of the same instance. This is
+	 * additional to the nominal check, never a replacement: for function
+	 * values the inherent signature is call provenance, not the nominal type.
+	 * For plain targets this adds nothing (a signature head is its nominal
+	 * type). */
+	if (AZ_TYPE_IS_SIGNATURE (type) && inst) {
+		unsigned int sig = az_instance_get_signature (impl, inst);
+		if (sig && az_type_is_a (sig, type)) return 1;
+	}
+	return 0;
 }
 
 unsigned int
-az_instance_implements(const AZImplementation *impl, void *inst, unsigned int type)
+az_instance_implements(const AZImplementation *impl, const void *inst, unsigned int type)
 {
 	/* Untyped null has no type */
 	if (!impl) return 0;
-	if ((impl == &AZBoxedValueKlass.klass.impl) && inst) {
-		AZBoxedValue *boxed = (AZBoxedValue *) inst;
-		return az_type_implements(AZ_CLASS_TYPE(boxed->klass), type);
-	} else if ((impl == &AZBoxedInterfaceKlass.klass.impl) && inst) {
-		AZBoxedInterface *boxed = (AZBoxedInterface *) inst;
-		return az_type_implements(AZ_IMPL_TYPE(boxed->impl), type);
+	/* Same box rule as az_instance_is_a (R2) */
+	if ((impl == &AZBoxedInterfaceKlass.klass.impl) && inst) {
+		const AZBoxedInterface *boxed = (const AZBoxedInterface *) inst;
+		impl = boxed->impl;
+		inst = boxed->inst;
 	}
 	/* Typed nulls answer for the type itself (a null box does not dig) */
-	return az_type_implements(AZ_IMPL_TYPE(impl), type);
+	if (az_type_implements (AZ_IMPL_TYPE (impl), type)) return 1;
+	/* Same inherent-signature rule as az_instance_is_a */
+	if (AZ_TYPE_IS_SIGNATURE (type) && inst) {
+		unsigned int sig = az_instance_get_signature (impl, inst);
+		if (sig && az_type_implements (sig, type)) return 1;
+	}
+	return 0;
 }
 
 unsigned int
@@ -474,7 +489,7 @@ az_get_property_by_key (const AZImplementation *impl, void *inst, const uint8_t 
 }
 
 int
-az_get_function_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, const AZFunctionSignature *sig, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size)
+az_get_function_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, unsigned int sig_type, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size)
 {
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (key != NULL, AZ_NULL_VALUE);
@@ -482,7 +497,7 @@ az_get_function_by_key (const AZImplementation *impl, void *inst, const uint8_t 
 	const AZClass *def_class;
 	const AZImplementation *def_impl;
 	void *def_inst;
-	int idx = az_lookup_function (impl, inst, str, sig, &def_class, &def_impl, &def_inst);
+	int idx = az_lookup_function (impl, inst, str, sig_type, &def_class, &def_impl, &def_inst);
 	az_string_unref(str);
 	if (idx < 0) return idx;
 	return az_get_property_by_id (def_class, def_impl, def_inst, idx, dst_impl, dst_val, dst_size);
@@ -574,7 +589,11 @@ az_set_property_by_id (const AZClass *def_klass, const AZImplementation *impl, v
 	arikkei_return_val_if_fail(AZ_FIELD_WRITE(prop) != AZ_FIELD_WRITE_NONE, AZ_VALUE_NOT_WRITABLE);
 
 	if (AZ_TYPE_IS_INTERFACE(prop->type)) {
-		arikkei_return_val_if_fail (!prop_impl || az_type_implements(AZ_IMPL_TYPE(prop_impl), prop->type), AZ_INVALID_VALUE);
+		/* A function declaration is matched at its head (the function
+		 * interface) here; the declared signature is the assignability
+		 * check below */
+		unsigned int chk_type = AZ_FIELD_IS_FUNCTION (prop) ? az_type_get_head_type (prop->type) : prop->type;
+		arikkei_return_val_if_fail (!prop_impl || az_instance_implements(prop_impl, prop_inst, chk_type), AZ_INVALID_VALUE);
 		if (AZ_FIELD_IS_FUNCTION(prop) && prop_impl) {
 			AZFunctionInstance *func_inst;
 			const AZFunctionImplementation *func_impl = (const AZFunctionImplementation *) az_instance_get_interface (prop_impl, prop_inst, AZ_TYPE_FUNCTION, (void **) &func_inst);
@@ -582,19 +601,20 @@ az_set_property_by_id (const AZClass *def_klass, const AZImplementation *impl, v
 			if (!sig) {
 				sig = az_function_get_signature (func_impl, func_inst);
 			}
-			if (prop->signature && !az_function_signature_is_assignable_to (sig, prop->signature, 1)) {
+			const AZFunctionSignature *prop_sig = az_signature_from_type (prop->type);
+			if (prop_sig && !az_function_signature_is_assignable_to (sig, prop_sig, 1)) {
 				fprintf (stderr, "Incompatible signatures:\n");
-				uint8_t *str = az_instance_to_string_new(AZ_IMPL_FROM_TYPE(AZ_TYPE_FUNCTION_SIGNATURE), (void *) prop->signature);
+				uint8_t *str = az_instance_to_string_new(AZ_IMPL_FROM_TYPE(AZ_TYPE_FUNCTION_SIGNATURE), (void *) prop_sig);
 				fprintf(stderr, "Property: %s\n", str);
 				free (str);
 				str = az_instance_to_string_new(AZ_IMPL_FROM_TYPE(AZ_TYPE_FUNCTION_SIGNATURE), (void *) sig);
 				fprintf(stderr, "Instance: %s\n", str);
 				free (str);
 			}
-			arikkei_return_val_if_fail (!prop->signature || az_function_signature_is_assignable_to (sig, prop->signature, 1), AZ_INVALID_VALUE);
+			arikkei_return_val_if_fail (!prop_sig || az_function_signature_is_assignable_to (sig, prop_sig, 1), AZ_INVALID_VALUE);
 		}
 	} else {
-		arikkei_return_val_if_fail (!prop_impl || az_type_is_a(AZ_IMPL_TYPE(prop_impl), prop->type), AZ_INVALID_VALUE);
+		arikkei_return_val_if_fail (!prop_impl || az_instance_is_a(prop_impl, prop_inst, prop->type), AZ_INVALID_VALUE);
 	}
 
 	if (AZ_FIELD_WRITE(prop) == AZ_FIELD_WRITE_VALUE) {
@@ -777,6 +797,11 @@ az_instance_get_signature (const AZImplementation *impl, const void *inst)
 	if (!impl || !inst) return 0;
 	const AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
 	const AZClassGenerics *generics = az_class_generics (klass);
-	if (generics && generics->get_signature) return generics->get_signature (impl, inst);
+	if (generics && generics->get_signature) {
+		uint32_t sig = generics->get_signature (impl, inst);
+		/* Hooks answer instantiated signatures only - a template here is a leak */
+		arikkei_return_val_if_fail (!az_type_is_generic (sig), 0);
+		return sig;
+	}
 	return 0;
 }

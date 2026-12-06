@@ -504,14 +504,64 @@ system is operational end to end:
    runtime-check stores - the loose-typed write is the one hole.*
    *Exit: a function declared `f(list<int32>)` rejects a runtime `list<float>`
    value and accepts `list<int32>`.*
-2. **Phase 4 - specialized property/method signatures.** Precision (and
-   soundness for writable): type-variable pseudo-typecodes
-   (`VAR | param_index`) valid only inside declared property/method
-   signatures, substituted against the query typecode's params through the
-   existing interning (specialized signatures fall out interned); delegate
-   slots gain the query typecode.
+2. **Phase 4 - parameterized properties/functions.** Settled design
+   (2026-12-06), in implementation order:
+   1. **VAR pseudo-typecodes.** Reserve sig slots 0-7 and pre-intern
+      `VAR(0..7)` at sig-table init (head_type = `AZ_TYPE_NONE`,
+      params = `[i]`, sig_flags = `AZ_SIGNATURE_FLAG_VAR`);
+      `AZ_TYPE_VAR(i) = AZ_FLAG_SIGNATURE | i` are then compile-time
+      literals. Fast test `sig && slot < 8`; slow path reads the node and
+      discriminates on the flag (`head_type == AZ_TYPE_NONE` is the coarse
+      "not a class signature" test only - future pseudo-signatures may
+      share it). Future constrained vars: `head = NONE`, flag VAR,
+      `params = [i, constraint]`, regular slot. Special-case head `NONE`
+      in `signature_new_from_template` (skip arity) and
+      `signature_parent_type` (return 0). VARs are legal only inside
+      field-declared types; instantiation strips them, walks never see
+      them. Note: a flags-only typecode test is unsafe (flag-less class
+      sigs look identical). `AZ_SIGNATURE_FLAG_GENERIC` (= 8) marks
+      templates (a node is or contains a VAR): derived at interning and
+      recomputed canonically, so callers cannot forge it;
+      `az_type_is_generic` is the leak-detection predicate and
+      `az_instance_get_signature` rejects hook results that are templates.
+   2. **AZField unification.** Merge `AZField::signature` into
+      `AZField::type` - function fields declare an interned
+      function-signature typecode; `AZ_FIELD_IS_FUNCTION` becomes a
+      head/flag test. Setup APIs (`az_field_setup_function*`,
+      `az_class_define_property_function_*`, `define_method*`) collapse to
+      one type parameter. Registration validates `VAR|i` against
+      `AZClassGenerics::n_params`. `AZ_FIELD_FLAG_GENERIC` (derived at
+      setup from the declared type/signature) marks fields needing
+      specialization - the fetch dispatch and the registration validation
+      hook. Matching a declared signature at define/set time uses its head
+      (the function interface for function fields); the precise signature
+      is the set-path assignability check. `az_value_convert` accepts
+      function values for function-signature targets by
+      `az_function_signature_is_assignable_to` (the value keeps its own
+      implementation); azo's SET_PROPERTY throws `INVALID_VALUE` when
+      conversion fails (the fall-through left the stack unbalanced).
+   3. **Instantiation.** `az_signature_instantiate (declared, n_params,
+      params)` - substitute `VAR|i` through the node tree, re-intern via
+      `az_signature_get_type`; no-VAR fast path returns `declared`.
+   4. **Lookup/fetch.** Receiver gains the query typecode
+      (`az_lookup_property(type, impl, inst, ...)`; `type = 0` derives
+      from the instance's generics hook). Lookup walks the mapped-parent
+      chain (the `is_a` walk) and reports `def_type` = the defining class
+      as parameterized by the query (a `collection` property of
+      `HashMap<string,int32>` returns `collection<int32>`); the fetch
+      specializes `field->type` against `def_type`'s params.
+      `def_class` params become typecodes (lock-free `az_type_get_class`);
+      foreach callbacks follow.
+   5. **AZSpecializedMethod.** Bound function value `{field (or
+      def_type+id), query type}` - fits `AZValue` for the static form,
+      never boxed. Signature virtual answers the interned specialized
+      signature; invoke prepends the query typecode as the hidden first
+      argument (the `with_this` convention with a `type` pseudo-arg).
+      Member-binding form ({impl, inst, field}, hidden `this`) later -
+      Law B refs, Law C boxing.
    *Exit: `map<string,int32>`'s `get`/`add` carry specialized signatures;
-   writable parameterized properties become declarable soundly.*
+   writable parameterized properties become declarable soundly (the store
+   check runs against the instantiated type).*
 3. **Phase 5 - optional.** Read-only interfaces with covariance
    (`list<subObj>` -> `const list<Obj>`); constraint pseudo-heads (§6).
 4. **Smaller follow-ups (not phase-gating):**
