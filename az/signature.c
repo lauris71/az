@@ -388,6 +388,44 @@ az_type_is_generic (unsigned int type)
 	return (sig && AZ_SIGNATURE_IS_GENERIC (sig)) ? 1 : 0;
 }
 
+static uint32_t
+signature_instantiate_recursive (unsigned int type, unsigned int n_params, const uint32_t *params)
+{
+	/* Variable reference: substitute */
+	if (az_type_is_var (type)) {
+		const AZSignature *sig = az_signature_from_type (type);
+		unsigned int idx = sig->params[0];
+		arikkei_return_val_if_fail (idx < n_params, 0);
+		return params[idx];
+	}
+	/* Plain typecodes carry no variables */
+	if (!(type & AZ_FLAG_SIGNATURE)) return type;
+	const AZSignature *sig = az_signature_from_type (type);
+	if (!sig) return type;
+	uint32_t buf[260] = {0};
+	AZFunctionSignature *tsig = (AZFunctionSignature *) buf;
+	tsig->head_type = sig->head_type;
+	tsig->n_params = sig->n_params;
+	tsig->sig_flags = sig->sig_flags;
+	unsigned int changed = 0;
+	for (unsigned int i = 0; i < sig->n_params; i++) {
+		tsig->params[i] = signature_instantiate_recursive (sig->params[i], n_params, params);
+		if (tsig->params[i] != sig->params[i]) changed = 1;
+	}
+	/* Untouched nodes are their own instantiation */
+	if (!changed) return type;
+	return az_signature_get_type (sig->head_type, sig->sig_flags, sig->n_params, tsig->params);
+}
+
+uint32_t
+az_signature_instantiate (unsigned int declared, unsigned int n_params, const uint32_t *params)
+{
+	arikkei_return_val_if_fail (!n_params || params != NULL, 0);
+	/* Fast path: a concrete type carries no variables to substitute */
+	if (!az_type_is_generic (declared)) return declared;
+	return signature_instantiate_recursive (declared, n_params, params);
+}
+
 const AZSignature *
 az_signature_from_type (unsigned int type)
 {

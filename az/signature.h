@@ -111,6 +111,22 @@ uint32_t az_signature_get_type (unsigned int head_type, unsigned int flags, unsi
 uint32_t az_signature_get_var (unsigned int idx);
 
 /**
+ * @brief Instantiate a declared typecode against type arguments
+ *
+ * Substitutes VAR references in the node tree with the given parameter
+ * typecodes and re-interns the result (specialized signatures fall out
+ * interned). A concrete typecode is returned unchanged; the result may
+ * itself be generic (partial instantiation - arguments may be VAR
+ * references). Variable indices are validated against n_params.
+ *
+ * @param declared the declared typecode (may contain VAR references)
+ * @param n_params the number of type arguments
+ * @param params the type argument typecodes
+ * @return the instantiated typecode, or 0 on error
+ */
+uint32_t az_signature_instantiate (unsigned int declared, unsigned int n_params, const uint32_t *params);
+
+/**
  * @brief Get the typecode of a signature, interning it if needed (varargs)
  *
  * Identical to az_signature_get_type up to the parameter list, which is

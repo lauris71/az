@@ -204,6 +204,36 @@ test_generics (void)
 	TEST_ASSERT_EQUAL_UINT (0, gprops_klass->props_self[1].type);
 	TEST_ASSERT_EQUAL_UINT (0, AZ_CLASS_FROM_TYPE (gplain_type)->props_self[0].type);
 
+	/* Instantiation (Phase 4.3): VAR substitution through the node tree,
+	 * re-interned; concrete typecodes pass through untouched */
+	const uint32_t iargs[2] = { AZ_TYPE_STRING, AZ_TYPE_INT32 };
+	uint32_t tmpl = az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_VAR (0), AZ_TYPE_VAR (1) });
+	TEST_ASSERT_TRUE (az_type_is_generic (tmpl));
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, iargs), az_signature_instantiate (tmpl, 2, iargs));
+	/* Substitution follows the declaration order */
+	uint32_t swapt = az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_VAR (1), AZ_TYPE_VAR (0) });
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_STRING }), az_signature_instantiate (swapt, 2, iargs));
+	/* Nested nodes substitute recursively */
+	uint32_t nest = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { tmpl });
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { az_signature_get_type (gmap_type, 0, 2, iargs) }),
+		az_signature_instantiate (nest, 2, iargs));
+	/* Partial instantiation leaves a template */
+	uint32_t part = az_signature_instantiate (tmpl, 2, (const uint32_t[]) { AZ_TYPE_VAR (2), AZ_TYPE_INT32 });
+	TEST_ASSERT_TRUE (az_type_is_generic (part));
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_VAR (2), AZ_TYPE_INT32 }), part);
+	/* Concrete input is its own instantiation (same typecode) */
+	uint32_t concrete = az_signature_get_type (gmap_type, 0, 2, iargs);
+	TEST_ASSERT_EQUAL_UINT (concrete, az_signature_instantiate (concrete, 2, iargs));
+	TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT32, az_signature_instantiate (AZ_TYPE_INT32, 2, iargs));
+	TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT32, az_signature_instantiate (AZ_TYPE_VAR (1), 2, iargs));
+	/* Out-of-range variable index is rejected (expected assertion noise) */
+	TEST_ASSERT_EQUAL_UINT (0, az_signature_instantiate (AZ_TYPE_VAR (2), 2, iargs));
+	/* Function signatures instantiate too (ret + args over VARs) */
+	const uint32_t fargs[3] = { AZ_TYPE_STRING, AZ_TYPE_INT32, AZ_TYPE_DOUBLE };
+	uint32_t ftmpl = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_VAR (0), AZ_TYPE_VAR (1), AZ_TYPE_VAR (2) });
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32, AZ_TYPE_DOUBLE }),
+		az_signature_instantiate (ftmpl, 3, fargs));
+
 	/* Signature interning: structural, per-head */
 	uint32_t gcoll_i32 = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
 	uint32_t gcoll_str = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_STRING });
