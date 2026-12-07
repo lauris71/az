@@ -57,7 +57,7 @@ az_array_list_get_type (void)
 	AZ_TYPES_LOCK();
 	if (!type) {
 		az_register_type (&type, (const unsigned char *) "AZArrayList", AZ_TYPE_REFERENCE, sizeof (AZArrayListClass), sizeof (AZArrayList), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
-			1, 0,
+			1, 6,
 			(void (*) (AZClass *)) array_list_class_init,
 			NULL,
 			(void (*) (const AZImplementation *, void *)) array_list_finalize);
@@ -140,11 +140,122 @@ grow_entries (AZArrayList *alist)
 	return AZ_OK;
 }
 
+int
+az_array_list_reserve(AZArrayList *alist, unsigned int size)
+{
+	arikkei_return_val_if_fail(alist != NULL, AZ_NULL_VALUE);
+	if (size <= alist->allocated_size) return AZ_OK;
+	void *nentries = realloc (alist->entries, (size_t) size * alist->entry_size);
+	arikkei_return_val_if_fail(nentries != NULL, AZ_OUT_OF_MEMORY);
+	alist->entries = nentries;
+	alist->allocated_size = size;
+	return AZ_OK;
+}
+
+/* The hidden-receiver constructor: the receiver typecode carries the
+ * element type parameter. The same handler serves both arities -
+ * new() reserves nothing, new(initial_size) is the initial allocated size. */
+static int
+array_list_new_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args < 1 || n_args > 2 || !args[0].impl) return AZ_INVALID_VALUE;
+	const AZSignature *q = az_signature_from_type (args[0].uint32_v);
+	if (!q || !q->n_params) return AZ_INVALID_TYPE;
+	AZArrayList *alist = az_array_list_new (q->params[0], 0);
+	if (!alist) return AZ_OUT_OF_MEMORY;
+	if (n_args == 2) {
+		int64_t initial_size = args[1].int64_v;
+		if ((initial_size < 0) || ((uint64_t) initial_size > 0x7fffffff)) {
+			az_array_list_unref (alist);
+			return AZ_INVALID_VALUE;
+		}
+		if (az_array_list_reserve (alist, (unsigned int) initial_size) != AZ_OK) {
+			az_array_list_unref (alist);
+			return AZ_OUT_OF_MEMORY;
+		}
+	}
+	*ret_impl = AZ_IMPL_FROM_TYPE (az_array_list_get_type ());
+	ret_val->reference = &alist->reference;
+	return AZ_OK;
+}
+
+/* The instance methods: 'this' is the ordinary first argument (the source
+ * syntax hides it) */
+static int
+array_list_insert_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 3 || !args[0].impl || !args[2].impl) return AZ_INVALID_VALUE;
+	AZArrayList *alist = (AZArrayList *) args[0].block;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos > alist->size) return AZ_NOT_FOUND;
+	return az_array_list_insert (alist, (unsigned int) pos, args[2].impl, az_value_store_instance_at (args, 2, data));
+}
+
+static int
+array_list_set_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 3 || !args[0].impl || !args[2].impl) return AZ_INVALID_VALUE;
+	AZArrayList *alist = (AZArrayList *) args[0].block;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos >= alist->size) return AZ_NOT_FOUND;
+	return az_array_list_set_element (alist, (unsigned int) pos, args[2].impl, az_value_store_instance_at (args, 2, data));
+}
+
+static int
+array_list_get_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 2 || !args[0].impl) return AZ_INVALID_VALUE;
+	AZArrayList *alist = (AZArrayList *) args[0].block;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos >= alist->size) return AZ_NOT_FOUND;
+	AZValue val;
+	const AZImplementation *impl = az_list_get_element (&AZArrayListKlass->list_impl, alist, (unsigned int) pos, &val, sizeof (val));
+	if (!impl) return AZ_NOT_FOUND;
+	return az_value_set (impl, ret_impl, ret_val, ret_size, &val);
+}
+
+static int
+array_list_remove_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 2 || !args[0].impl) return AZ_INVALID_VALUE;
+	AZArrayList *alist = (AZArrayList *) args[0].block;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos >= alist->size) return AZ_NOT_FOUND;
+	return az_array_list_remove (alist, (unsigned int) pos);
+}
+
 static void
 array_list_class_init (AZArrayListClass *klass)
 {
 	az_class_declare_interface((AZClass *) klass, 0, AZ_TYPE_LIST, ARIKKEI_OFFSET(AZArrayListClass, list_impl), 0);
 	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&alist_generics);
+	/* new() / new(initial_size) : (type[, initial_size]) -> array-list<E> -
+	 * hidden-receiver constructors sharing one handler (arity distinguishes).
+	 * The own signature interns through the class under construction. */
+	uint32_t ret_type = az_signature_get_type_self ((AZClass *) klass, 0, 1, (const uint32_t[]) { AZ_TYPE_VAR (0) });
+	const AZFunctionSignature *new_sig = az_function_signature_new (0, ret_type, 1, (const unsigned int[]) { AZ_TYPE_UINT32 });
+	az_class_define_specialized_method ((AZClass *) klass, 0, (const unsigned char *) "new", new_sig, array_list_new_method);
+	const AZFunctionSignature *new_size_sig = az_function_signature_new (0, ret_type, 2, (const unsigned int[]) { AZ_TYPE_UINT32, AZ_TYPE_INT64 });
+	az_class_define_specialized_method ((AZClass *) klass, 1, (const unsigned char *) "new", new_size_sig, array_list_new_method);
+	/* Instance methods: 'this' is the ordinary first parameter (the source
+	 * syntax hides it) */
+	const AZFunctionSignature *insert_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 2, (const unsigned int[]) { AZ_TYPE_INT64, AZ_TYPE_VAR (0) });
+	az_class_define_method ((AZClass *) klass, 2, (const unsigned char *) "insert", insert_sig, array_list_insert_method);
+	const AZFunctionSignature *set_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 2, (const unsigned int[]) { AZ_TYPE_INT64, AZ_TYPE_VAR (0) });
+	az_class_define_method ((AZClass *) klass, 3, (const unsigned char *) "set", set_sig, array_list_set_method);
+	const AZFunctionSignature *get_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_VAR (0), 1, (const unsigned int[]) { AZ_TYPE_INT64 });
+	az_class_define_method ((AZClass *) klass, 4, (const unsigned char *) "get", get_sig, array_list_get_method);
+	const AZFunctionSignature *remove_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 1, (const unsigned int[]) { AZ_TYPE_INT64 });
+	az_class_define_method ((AZClass *) klass, 5, (const unsigned char *) "remove", remove_sig, array_list_remove_method);
 	klass->list_impl.collection_impl.get_element_type = array_list_get_element_type;
 	klass->list_impl.collection_impl.get_size = array_list_get_size;
 	klass->list_impl.collection_impl.contains = array_list_contains;

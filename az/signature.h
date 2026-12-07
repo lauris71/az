@@ -99,6 +99,26 @@ struct _AZSignature {
 uint32_t az_signature_get_type (unsigned int head_type, unsigned int flags, unsigned int n_params, const uint32_t *params);
 
 /**
+ * @brief Get the typecode of the class's own signature, interning it if needed
+ *
+ * The class_init-time variant of az_signature_get_type: the head is the
+ * given class and is taken from the argument instead of the table, so a
+ * class can declare its own parameterized signatures (property/method
+ * templates) while it is still under construction. Call it after
+ * registering the generics and interfaces. Nodes minted here are canonical -
+ * the normal path dedupes them. The normal path requires the head to be
+ * published.
+ *
+ * @param klass the class under construction (the signature head)
+ * @param flags the signature flags (AZSignatureFlags)
+ * @param n_params the number of head parameters (<= 255); must equal the
+ *        class's declared parameter count (AZClassGenerics::n_params)
+ * @param params the head parameter typecodes (may contain signature typecodes)
+ * @return the signature typecode, or 0 on error
+ */
+uint32_t az_signature_get_type_self (const AZClass *klass, unsigned int flags, unsigned int n_params, const uint32_t *params);
+
+/**
  * @brief Get the typecode of a type variable reference
  *
  * Canonical for idx < AZ_VAR_COUNT (the reserved literals, no interning
@@ -125,6 +145,31 @@ uint32_t az_signature_get_var (unsigned int idx);
  * @return the instantiated typecode, or 0 on error
  */
 uint32_t az_signature_instantiate (unsigned int declared, unsigned int n_params, const uint32_t *params);
+
+/**
+ * @brief Specialize a declared typecode against a context typecode
+ *
+ * Substitutes the context typecode's parameters for the VAR references of
+ * the declared type. A concrete declared type is returned unchanged; a
+ * context without parameters (a plain typecode) leaves the template
+ * standing (bare-family semantics).
+ *
+ * @param declared the declared typecode (may contain VAR references)
+ * @param context the context typecode (the query or defining type)
+ * @return the specialized typecode (possibly still generic)
+ */
+uint32_t az_type_specialize (unsigned int declared, unsigned int context);
+
+/**
+ * @brief Elide the hidden receiver parameter of a receiver-first signature
+ *
+ * A hidden-receiver slot (AZ_FIELD_FLAG_HIDDEN_RECEIVER) declares its
+ * receiver as parameter 0 (after the return); the call shape omits it.
+ *
+ * @param sig_type the (specialized) signature typecode
+ * @return the call-shape signature typecode
+ */
+uint32_t az_signature_elide_receiver (unsigned int sig_type);
 
 /**
  * @brief Get the typecode of a signature, interning it if needed (varargs)

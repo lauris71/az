@@ -8,6 +8,7 @@
 */
 
 typedef struct _AZFieldFunction AZFieldFUnction;
+typedef struct _AZStoreElement AZStoreElement;
 
 #include <az/packed-value.h>
 
@@ -19,6 +20,10 @@ extern "C" {
 /* Declared type/signature is a template (contains type variable references)
  * and must be specialized against the query typecode before use */
 #define AZ_FIELD_FLAG_GENERIC 0b010
+/* Hidden-receiver method slot: the declared signature's parameter 0 is the
+ * receiver (the query typecode for type receivers). Function fetches bind it
+ * (AZSpecializedMethod) and present the call shape with the receiver elided. */
+#define AZ_FIELD_FLAG_HIDDEN_RECEIVER 0b100
 
 enum AZFieldSpec {
 	AZ_FIELD_INSTANCE = 0,
@@ -63,6 +68,7 @@ enum AZFieldWriteSpec {
 #define AZ_FIELD_IS_FUNCTION(f) (AZ_TYPE_IS_SIGNATURE ((f)->type) && (az_type_get_head_type ((f)->type) == AZ_TYPE_FUNCTION))
 #define AZ_FIELD_IS_FINAL(f) ((f)->flags & AZ_FIELD_FLAG_FINAL)
 #define AZ_FIELD_IS_GENERIC(f) ((f)->flags & AZ_FIELD_FLAG_GENERIC)
+#define AZ_FIELD_IS_HIDDEN_RECEIVER(f) ((f)->flags & AZ_FIELD_FLAG_HIDDEN_RECEIVER)
 #define AZ_FIELD_SPEC(f) (((f)->flags >> AZ_FIELD_SHIFT_SPEC) & AZ_FIELD_MASK_SPEC)
 #define AZ_FIELD_READ(f) (((f)->flags >> AZ_FIELD_SHIFT_READ) & AZ_FIELD_MASK_READ)
 #define AZ_FIELD_WRITE(f) (((f)->flags >> AZ_FIELD_SHIFT_WRITE) & AZ_FIELD_MASK_WRITE)
@@ -122,6 +128,13 @@ void az_class_define_property_packed (AZClass *klass, unsigned int idx, const ui
 void az_class_define_property (AZClass *klass, unsigned int idx, const unsigned char *key, unsigned int type,
 	unsigned int is_final, unsigned int spec, unsigned int read, unsigned int write, unsigned int offset,
 	const AZImplementation *impl, void *inst);
+/* Define a hidden-receiver method slot (AZ_FIELD_FLAG_HIDDEN_RECEIVER): the
+ * signature's parameter 0 is the receiver (the query typecode), elided from
+ * the call shape and prepended by the AZSpecializedMethod adapter */
+void az_class_define_specialized_method (AZClass *klass, unsigned int idx, const unsigned char *key,
+	const AZFunctionSignature *sig,
+	int (*invoke) (unsigned int n_args, AZStoreElement *args, AZValue *data,
+		const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx));
 
 
 #ifdef __cplusplus

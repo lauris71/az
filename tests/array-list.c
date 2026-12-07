@@ -7,6 +7,8 @@
 #include <az/extend.h>
 #include <az/base.h>
 #include <az/collections/array-list.h>
+#include <az/function.h>
+#include <az/signature.h>
 #include <az/value.h>
 #include <az/boxed-value.h>
 
@@ -84,6 +86,132 @@ test_null_admission(void)
     TEST_ASSERT_EQUAL_INT(AZ_OK, az_array_list_append(str_list, AZ_IMPL_FROM_TYPE(AZ_TYPE_STRING), NULL));
     az_array_list_unref(str_list);
     az_array_list_unref(i32_list);
+}
+
+static void
+test_specialized_new(void)
+{
+	/* Hidden-receiver constructors (Phase 4.5 + _self): the slots declare
+	 * (type) and (type, initial_size); the fetch presents the call shapes
+	 * and the adapter prepends the query typecode at invoke */
+	uint32_t alist_si = az_signature_get_type (az_array_list_get_type (), 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
+	const AZImplementation *bimpl;
+	AZValue bval;
+	/* new(initial_size): the initial allocated size, no elements */
+	uint32_t call_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { alist_si, AZ_TYPE_INT64 });
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_function_by_key (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL,
+		(const uint8_t *) "new", call_sig, &bimpl, &bval, sizeof (bval)));
+	const AZImplementation *vimpl;
+	void *vinst = az_value_get_inst (bimpl, &bval, &vimpl);
+	AZFunctionInstance *fn_inst = NULL;
+	const AZFunctionImplementation *fn = (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) &fn_inst);
+	TEST_ASSERT_NOT_NULL (fn);
+	TEST_ASSERT_EQUAL_UINT (call_sig, az_function_get_signature (fn, fn_inst)->sig_type);
+	AZStoreElement args[1] = { { .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT64), .int64_v = 12 } };
+	AZValue data[1] = { 0 };
+	AZValue ret;
+	const AZImplementation *ret_impl = NULL;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (fn, fn_inst, 1, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_PTR (AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), ret_impl);
+	AZArrayList *alist = (AZArrayList *) ret.reference;
+	TEST_ASSERT_EQUAL_UINT (0, alist->size);
+	TEST_ASSERT_TRUE (alist->allocated_size >= 12);
+	TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT32, az_collection_get_element_type (&AZArrayListKlass->list_impl.collection_impl, (AZCollection *) alist));
+	az_array_list_unref (alist);
+	/* new(): empty, reserves nothing - the same handler, one argument less */
+	uint32_t empty_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 1, (const uint32_t[]) { alist_si });
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_function_by_key (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL,
+		(const uint8_t *) "new", empty_sig, &bimpl, &bval, sizeof (bval)));
+	vinst = az_value_get_inst (bimpl, &bval, &vimpl);
+	fn = (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) &fn_inst);
+	TEST_ASSERT_NOT_NULL (fn);
+	TEST_ASSERT_EQUAL_UINT (empty_sig, az_function_get_signature (fn, fn_inst)->sig_type);
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (fn, fn_inst, 0, NULL, data, &ret_impl, &ret, sizeof (ret), NULL));
+	alist = (AZArrayList *) ret.reference;
+	TEST_ASSERT_EQUAL_UINT (0, alist->size);
+	TEST_ASSERT_EQUAL_UINT (0, alist->allocated_size);
+	az_array_list_unref (alist);
+	/* A wrong call shape does not resolve */
+	uint32_t bad_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { alist_si, AZ_TYPE_STRING });
+	TEST_ASSERT_TRUE (az_get_function_by_key (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL,
+		(const uint8_t *) "new", bad_sig, &bimpl, &bval, sizeof (bval)) < 0);
+}
+
+/* Fetch a method slot of array-list<int32>: the call shape carries 'this' as
+ * the first argument (the established receiver-as-arg-0 convention) */
+static const AZFunctionImplementation *
+fetch_method (AZFunctionInstance **fn_inst, AZValue *bval, uint32_t alist_si, const char *key, uint32_t call_sig)
+{
+	const AZImplementation *bimpl;
+	if (az_get_function_by_key (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL,
+		(const uint8_t *) key, call_sig, &bimpl, bval, sizeof (*bval)) != AZ_OK) return NULL;
+	const AZImplementation *vimpl;
+	void *vinst = az_value_get_inst (bimpl, bval, &vimpl);
+	return (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) fn_inst);
+}
+
+static void
+test_methods(void)
+{
+	uint32_t alist_si = az_signature_get_type (az_array_list_get_type (), 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
+	unsigned int atype = az_array_list_get_type ();
+	/* insert : (this, int64, int32) -> void; get : (this, int64) -> int32 */
+	uint32_t insert_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 4, (const uint32_t[]) { AZ_TYPE_NONE, atype, AZ_TYPE_INT64, AZ_TYPE_INT32 });
+	uint32_t get_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_INT32, atype, AZ_TYPE_INT64 });
+	uint32_t set_sig = insert_sig;
+	uint32_t remove_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_NONE, atype, AZ_TYPE_INT64 });
+	/* Each fetched value is its own function instance - keep them apart */
+	AZValue insert_val, set_val, get_val, remove_val;
+	AZFunctionInstance *insert_inst = NULL, *set_inst = NULL, *get_inst = NULL, *remove_inst = NULL;
+	const AZFunctionImplementation *insert_fn = fetch_method (&insert_inst, &insert_val, alist_si, "insert", insert_sig);
+	TEST_ASSERT_NOT_NULL (insert_fn);
+	const AZFunctionImplementation *set_fn = fetch_method (&set_inst, &set_val, alist_si, "set", set_sig);
+	TEST_ASSERT_NOT_NULL (set_fn);
+	const AZFunctionImplementation *get_fn = fetch_method (&get_inst, &get_val, alist_si, "get", get_sig);
+	TEST_ASSERT_NOT_NULL (get_fn);
+	const AZFunctionImplementation *remove_fn = fetch_method (&remove_inst, &remove_val, alist_si, "remove", remove_sig);
+	TEST_ASSERT_NOT_NULL (remove_fn);
+	AZArrayList *alist = az_array_list_new (AZ_TYPE_INT32, 0);
+	TEST_ASSERT_NOT_NULL (alist);
+	AZStoreElement args[3] = {
+		{ .impl = AZ_IMPL_FROM_TYPE (atype), .block = alist },
+		{ .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT64), .int64_v = 0 },
+		{ .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), .int32_v = 42 },
+	};
+	AZValue data[3] = { 0 };
+	AZValue ret;
+	const AZImplementation *ret_impl = NULL;
+	/* insert(pos, value) */
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (insert_fn, insert_inst, 3, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	args[2].int32_v = 43;
+	args[1].int64_v = 1;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (insert_fn, insert_inst, 3, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (2, alist->size);
+	/* get(index) */
+	args[1].int64_v = 0;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_INT (42, ret.int32_v);
+	args[1].int64_v = 1;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_INT (43, ret.int32_v);
+	/* set(pos, value) */
+	args[1].int64_v = 1;
+	args[2].int32_v = 7;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (set_fn, set_inst, 3, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	args[1].int64_v = 1;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_INT (7, ret.int32_v);
+	/* out of bounds */
+	args[1].int64_v = 5;
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_FOUND, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	/* remove(index) */
+	args[1].int64_v = 0;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (remove_fn, remove_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (1, alist->size);
+	args[1].int64_v = 0;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_INT (7, ret.int32_v);
+	az_array_list_unref (alist);
 }
 
 void
@@ -168,4 +296,6 @@ test_array_list()
         az_array_list_unref(alist);
     }
     test_null_admission();
+    test_specialized_new();
+    test_methods();
 }

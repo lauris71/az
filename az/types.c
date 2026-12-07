@@ -139,6 +139,32 @@ az_type_is_a (unsigned int type, unsigned int to_type)
 	}
 }
 
+unsigned int
+az_type_get_iface_entry_type (unsigned int type, unsigned int iface_idx)
+{
+	const AZClass *klass = az_type_get_head_class (type);
+	if (!klass || iface_idx >= klass->n_ifaces_self) return 0;
+	const AZIFEntry *self = az_class_ifaces_self (klass);
+	if (!self[iface_idx].type) return 0;
+	const AZClass *iface_class = AZ_CLASS_FROM_TYPE (self[iface_idx].type);
+	const AZClassGenerics *g = (klass->generic_idx) ? az_generics[klass->generic_idx] : NULL;
+	const AZClassGenerics *ig = (iface_class->generic_idx) ? az_generics[iface_class->generic_idx] : NULL;
+	const AZSignature *sig = AZ_TYPE_IS_SIGNATURE (type) ? az_signature_from_type (type) : NULL;
+	const uint32_t *params = sig ? sig->params : NULL;
+	unsigned int n_params = sig ? sig->n_params : 0;
+	uint32_t ibuf[256];
+	unsigned int n_iparams = 0;
+	const uint32_t *iparams = NULL;
+	if (g && params && n_params == g->n_params && ig && ig->n_params &&
+		g->iface_maps && g->iface_map_off && g->iface_map_off[iface_idx] != AZ_IFACE_MAP_NONE) {
+		const uint8_t *map = g->iface_maps + g->iface_map_off[iface_idx];
+		n_iparams = ig->n_params;
+		for (unsigned int k = 0; k < n_iparams; k++) ibuf[k] = params[map[k]];
+		iparams = ibuf;
+	}
+	return iparams ? az_signature_get_type (self[iface_idx].type, 0, n_iparams, iparams) : self[iface_idx].type;
+}
+
 /*
  * Mapped interface routing (Phase 2): enumerate the interface entry views of
  * klass parameterized by the actual query parameters.

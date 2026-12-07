@@ -150,10 +150,10 @@ typedef struct _AZClassDelegate AZClassDelegate;
 
 struct _AZClassDelegate {
 	const AZImplementation *(*get_interface) (const AZClass *klass, const AZImplementation *impl, void *inst, unsigned int if_type, void **if_inst);
-	int (*lookup_property) (const AZImplementation *impl, void *inst, const AZString *key, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst);
-	int (*lookup_function) (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst);
-	int (*foreach_property) (const AZClass *klass, const AZImplementation *impl, void *inst, AZPropertyForeachFunc cb, void *data);
-	int (*foreach_interface) (const AZClass *klass, const AZImplementation *impl, void *inst, AZInterfaceForeachFunc cb, void *data);
+	int (*lookup_property) (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst);
+	int (*lookup_function) (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst);
+	int (*foreach_property) (unsigned int type, const AZImplementation *impl, void *inst, AZPropertyForeachFunc cb, void *data);
+	int (*foreach_interface) (unsigned int type, const AZImplementation *impl, void *inst, AZInterfaceForeachFunc cb, void *data);
 };
 
 #define AZ_MAX_CLASS_DELEGATES 256

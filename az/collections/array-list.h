@@ -88,6 +88,15 @@ unsigned int az_array_list_get_type (void);
 AZArrayList *az_array_list_new(unsigned int el_type, unsigned int elem_size);
 
 /**
+ * @brief Reserve entry storage for at least size elements (growth only)
+ *
+ * @param alist the list
+ * @param size the initial allocated size
+ * @return AZ_OK or error code
+ */
+int az_array_list_reserve(AZArrayList *alist, unsigned int size);
+
+/**
  * @brief Drop a reference (destroys the list when the last reference goes)
  */
 void az_array_list_unref(AZArrayList *alist);

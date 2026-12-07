@@ -30,7 +30,7 @@ extern "C" {
  * construction lives in az/field.h.
  */
 
-typedef int (*AZPropertyForeachFunc) (const AZClass *def_class, unsigned int prop_idx, const AZImplementation *impl, void *inst, void *data);
+typedef int (*AZPropertyForeachFunc) (unsigned int def_type, unsigned int prop_idx, const AZImplementation *impl, void *inst, void *data);
 typedef int (*AZInterfaceForeachFunc) (const AZImplementation *iface_impl, void *iface_inst, unsigned int if_type, unsigned int level, void *data);
 
 /**
@@ -45,16 +45,21 @@ typedef int (*AZInterfaceForeachFunc) (const AZImplementation *iface_impl, void 
  * the interface class. Class-level queries pass the class implementation
  * (&klass->impl) with a NULL instance.
  *
+ * @param type the query typecode (0 derives it from impl/inst - the
+ *        instance's inherent signature, else AZ_IMPL_TYPE(impl))
  * @param impl type implementation (the class implementation for class-level queries)
  * @param inst type instance (can be null for class/implementation level queries)
  * @param key the property key
- * @param def_class result: the actual class where the property is defined
+ * @param def_type result: the defining class as parameterized by the query
+ *        (a collection property of a HashMap<string,int32> query answers
+ *        collection<int32>); the property definition is
+ *        az_type_get_head_class(def_type)->props_self[index]
  * @param sub_impl result: the actual implementation (either impl or sub-implementation, can be null)
  * @param sub_inst result: the actual instance (either inst or sub-interface, can be null)
- * @return the property index in def_class or error code
+ * @return the property index in the defining class or error code
  */
-int az_lookup_property (const AZImplementation *impl, void *inst, const AZString *key, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst);
-int az_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst);
+int az_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst);
+int az_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst);
 
 /**
  * @brief Iterate over all visible properties of an instance or type
@@ -76,7 +81,7 @@ int az_lookup_function (const AZImplementation *impl, void *inst, const AZString
  * @param data user data passed to the callback
  * @return AZ_OK if the enumeration ran to completion, the callback's positive stop token, or the negative error code
  */
-int az_foreach_property (const AZImplementation *impl, void *inst, AZPropertyForeachFunc cb, void *data);
+int az_foreach_property (unsigned int type, const AZImplementation *impl, void *inst, AZPropertyForeachFunc cb, void *data);
 /**
  * @brief Iterate over all visible interfaces of an instance or type
  *
@@ -94,7 +99,7 @@ int az_foreach_property (const AZImplementation *impl, void *inst, AZPropertyFor
  * @param data user data passed to the callback
  * @return AZ_OK if the enumeration ran to completion, the callback's positive stop token, or the negative error code
  */
-int az_foreach_interface (const AZImplementation *impl, void *inst, AZInterfaceForeachFunc cb, void *data);
+int az_foreach_interface (unsigned int type, const AZImplementation *impl, void *inst, AZInterfaceForeachFunc cb, void *data);
 
 /**
  * @brief Get property from instance
@@ -109,8 +114,8 @@ int az_foreach_interface (const AZImplementation *impl, void *inst, AZInterfaceF
  * @param dst_size The available result size
  * @return AZ_OK or error code
  */
-int az_get_property_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size);
-int az_get_function_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, unsigned int sig_type, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size);
+int az_get_property_by_key (unsigned int type, const AZImplementation *impl, void *inst, const uint8_t *key, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size);
+int az_get_function_by_key (unsigned int type, const AZImplementation *impl, void *inst, const uint8_t *key, unsigned int sig_type, const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size);
 /**
  * @brief Set property by key and instance
  * 
@@ -123,7 +128,7 @@ int az_get_function_by_key (const AZImplementation *impl, void *inst, const uint
  * @param prop_inst The value instance
  * @return AZ_OK or error code
  */
-int az_set_property_by_key (const AZImplementation *impl, void *inst, const uint8_t *key, const AZImplementation *prop_impl, void *prop_inst);
+int az_set_property_by_key (unsigned int type, const AZImplementation *impl, void *inst, const uint8_t *key, const AZImplementation *prop_impl, void *prop_inst);
 
 /**
  * @brief Get property value by defining class and property index
@@ -140,7 +145,7 @@ int az_set_property_by_key (const AZImplementation *impl, void *inst, const uint
  * - an interface implementation (the class is AZ_CLASS_FROM_IMPL(impl)) additionally provides
  *   implementation storage - getting class/impl defined property
  *
- * @param def_klass the class where property is defined
+ * @param def_type the defining type as parameterized by the query (from az_lookup_property)
  * @param impl the actual implementation of the instance
  * @param inst the actual instance (or NULL for class/implementation level properties)
  * @param id property index in class
@@ -149,8 +154,8 @@ int az_set_property_by_key (const AZImplementation *impl, void *inst, const uint
  * @param val_size result value size (value is autoboxed if size is bigger)
  * @return AZ_OK or error code
  */
-int az_get_property_by_id (const AZClass *def_klass, const AZImplementation *impl, void *inst, unsigned int id, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size);
-int az_set_property_by_id (const AZClass *def_klass, const AZImplementation *impl, void *inst, unsigned int id, const AZImplementation *prop_impl, void *prop_inst);
+int az_get_property_by_id (unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int id, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size);
+int az_set_property_by_id (unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int id, const AZImplementation *prop_impl, void *prop_inst);
 
 #ifdef __cplusplus
 };

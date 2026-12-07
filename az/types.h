@@ -123,6 +123,19 @@ unsigned int az_type_is_var (unsigned int type);
  */
 unsigned int az_type_is_generic (unsigned int type);
 /**
+ * @brief Get the parameterized view type of a self interface entry
+ *
+ * The interface entry of a query type's head class, parameterized through
+ * the class's interface maps (AZClassGenerics::iface_maps). Unmapped and
+ * unparameterized entries answer their plain type.
+ *
+ * @param type the query typecode (plain or signature)
+ * @param iface_idx the index of the self interface entry
+ * @return the (possibly parameterized) interface view typecode, or 0
+ */
+unsigned int az_type_get_iface_entry_type (unsigned int type, unsigned int iface_idx);
+
+/**
  * @brief Get the implicit signature (companion) of a plain typecode
  *
  * Composite instantiations mint one implicit signature per instantiation at

@@ -74,35 +74,35 @@ boxed_value_delegate_get_interface (const AZClass *klass, const AZImplementation
 }
 
 static int
-boxed_value_delegate_lookup_property (const AZImplementation *impl, void *inst, const AZString *key, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
+boxed_value_delegate_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
 {
 	if (!inst) return AZ_NULL_VALUE;
 	AZBoxedValue *boxed = (AZBoxedValue *) inst;
-	return az_lookup_property (&boxed->klass->impl, &boxed->val, key, def_class, sub_impl, sub_inst);
+	return az_lookup_property (0, &boxed->klass->impl, &boxed->val, key, def_type, sub_impl, sub_inst);
 }
 
 static int
-boxed_value_delegate_lookup_function (const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, const AZClass **def_class, const AZImplementation **sub_impl, void **sub_inst)
+boxed_value_delegate_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
 {
 	if (!inst) return AZ_NULL_VALUE;
 	AZBoxedValue *boxed = (AZBoxedValue *) inst;
-	return az_lookup_function (&boxed->klass->impl, &boxed->val, key, sig_type, def_class, sub_impl, sub_inst);
+	return az_lookup_function (0, &boxed->klass->impl, &boxed->val, key, sig_type, def_type, sub_impl, sub_inst);
 }
 
 static int
-boxed_value_delegate_foreach_property (const AZClass *klass, const AZImplementation *impl, void *inst, AZPropertyForeachFunc cb, void *data)
+boxed_value_delegate_foreach_property (unsigned int type, const AZImplementation *impl, void *inst, AZPropertyForeachFunc cb, void *data)
 {
 	if (!inst) return AZ_OK;
 	AZBoxedValue *boxed = (AZBoxedValue *) inst;
-	return az_foreach_property (&boxed->klass->impl, &boxed->val, cb, data);
+	return az_foreach_property (0, &boxed->klass->impl, &boxed->val, cb, data);
 }
 
 static int
-boxed_value_delegate_foreach_interface (const AZClass *klass, const AZImplementation *impl, void *inst, AZInterfaceForeachFunc cb, void *data)
+boxed_value_delegate_foreach_interface (unsigned int type, const AZImplementation *impl, void *inst, AZInterfaceForeachFunc cb, void *data)
 {
 	if (!inst) return AZ_OK;
 	AZBoxedValue *boxed = (AZBoxedValue *) inst;
-	return az_foreach_interface (&boxed->klass->impl, &boxed->val, cb, data);
+	return az_foreach_interface (0, &boxed->klass->impl, &boxed->val, cb, data);
 }
 
 static const AZClassDelegate az_boxed_value_delegate = {

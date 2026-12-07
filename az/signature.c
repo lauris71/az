@@ -235,11 +235,11 @@ sig_table_grow (void)
  * The erasure property - head(mapped_parent) == raw parent - is what keeps the
  * is_a closure walk (types.c) fork-free, so it is asserted here. */
 static uint32_t
-signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t *params)
+signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t *params, const AZClass *head_klass)
 {
 	/* Pseudo-signatures (VAR and friends) have no class and no parent */
 	if (head == AZ_TYPE_NONE) return 0;
-	const AZClass *klass = AZ_CLASS_FROM_TYPE (head);
+	const AZClass *klass = head_klass ? head_klass : AZ_CLASS_FROM_TYPE (head);
 	const AZClass *pklass = klass->parent;
 	if (!pklass) return 0;
 	const AZClassGenerics *generics = az_class_generics (klass);
@@ -258,7 +258,7 @@ signature_parent_type (unsigned int head, unsigned int n_params, const uint32_t 
 }
 
 static AZFunctionSignature *
-signature_new_from_template(AZFunctionSignature *sig)
+signature_new_from_template(AZFunctionSignature *sig, const AZClass *head_klass)
 {
 	/*
 	 * Fixed-arity check at the interning choke point (every interned node
@@ -269,7 +269,7 @@ signature_new_from_template(AZFunctionSignature *sig)
 	 * (AZ_TYPE_NONE) have no class and no arity.
 	 */
 	if ((sig->head_type != AZ_TYPE_FUNCTION) && (sig->head_type != AZ_TYPE_NONE)) {
-		const AZClass *klass = AZ_CLASS_FROM_TYPE (sig->head_type);
+		const AZClass *klass = head_klass ? head_klass : AZ_CLASS_FROM_TYPE (sig->head_type);
 		const AZClassGenerics *generics = az_class_generics (klass);
 		arikkei_return_val_if_fail (sig->n_params == (generics ? generics->n_params : 0), NULL);
 	}
@@ -300,7 +300,7 @@ signature_new_from_template(AZFunctionSignature *sig)
 	}
 	sig->sig_flags = gen_flags;
     /* Recursive interning (mapped parents) happens outside the lock */
-    uint32_t parent_type = signature_parent_type (sig->head_type, sig->n_params, sig->params);
+    uint32_t parent_type = signature_parent_type (sig->head_type, sig->n_params, sig->params, head_klass);
     AZ_SIGNATURE_LOCK();
     AZFunctionSignature **known = (AZFunctionSignature **) arikkei_dict_lookup(&sig_dict, &sig);
     if (!known) {
@@ -336,13 +336,18 @@ az_signature_get_type (unsigned int head_type, unsigned int flags, unsigned int 
 {
 	arikkei_return_val_if_fail (n_params <= 255, 0);
 	arikkei_return_val_if_fail (!n_params || params != NULL, 0);
+	/* The head must be PUBLISHED: a class under construction is not yet in the
+	 * table - class_init declarations use az_signature_get_type_self */
+	if ((head_type != AZ_TYPE_FUNCTION) && (head_type != AZ_TYPE_NONE)) {
+		arikkei_return_val_if_fail (AZ_CLASS_FROM_TYPE (head_type) != NULL, 0);
+	}
 	uint32_t buf[260] = {0};
 	AZFunctionSignature *sig = (AZFunctionSignature *) buf;
 	sig->head_type = head_type;
 	sig->n_params = (uint8_t) n_params;
 	sig->sig_flags = (uint16_t) flags;
 	if (n_params) memcpy (sig->params, params, n_params * sizeof (uint32_t));
-	const AZFunctionSignature *interned = signature_new_from_template (sig);
+	const AZFunctionSignature *interned = signature_new_from_template (sig, NULL);
 	return interned ? interned->sig_type : 0;
 }
 
@@ -358,6 +363,26 @@ az_signature_get_type_va (unsigned int head_type, unsigned int flags, unsigned i
 	}
 	va_end (ap);
 	return az_signature_get_type (head_type, flags, n_params, params);
+}
+
+uint32_t
+az_signature_get_type_self (const AZClass *klass, unsigned int flags, unsigned int n_params, const uint32_t *params)
+{
+	arikkei_return_val_if_fail (klass != NULL, 0);
+	arikkei_return_val_if_fail (n_params <= 255, 0);
+	arikkei_return_val_if_fail (!n_params || params != NULL, 0);
+	/* The class is the head of its own declarations while it is still under
+	 * construction (class_init, after generics and interfaces): the class is
+	 * passed directly because it is not in the table yet. Nodes minted here
+	 * are canonical - the normal path dedupes them. */
+	uint32_t buf[260] = {0};
+	AZFunctionSignature *sig = (AZFunctionSignature *) buf;
+	sig->head_type = AZ_CLASS_TYPE (klass);
+	sig->n_params = (uint8_t) n_params;
+	sig->sig_flags = (uint16_t) flags;
+	if (n_params) memcpy (sig->params, params, n_params * sizeof (uint32_t));
+	const AZFunctionSignature *interned = signature_new_from_template (sig, klass);
+	return interned ? interned->sig_type : 0;
 }
 
 uint32_t
@@ -426,6 +451,29 @@ az_signature_instantiate (unsigned int declared, unsigned int n_params, const ui
 	return signature_instantiate_recursive (declared, n_params, params);
 }
 
+uint32_t
+az_type_specialize (unsigned int declared, unsigned int context)
+{
+	/* Fast path: a concrete type carries no variables to substitute */
+	if (!az_type_is_generic (declared)) return declared;
+	/* A context without parameters cannot specialize - the template stands */
+	const AZSignature *ctx = AZ_TYPE_IS_SIGNATURE (context) ? az_signature_from_type (context) : NULL;
+	if (!ctx || !ctx->n_params) return declared;
+	return signature_instantiate_recursive (declared, ctx->n_params, ctx->params);
+}
+
+uint32_t
+az_signature_elide_receiver (unsigned int sig_type)
+{
+	const AZSignature *sig = az_signature_from_type (sig_type);
+	/* Keep the return (params[0]), drop the receiver (params[1]) */
+	if (!sig || sig->n_params < 2) return sig_type;
+	uint32_t buf[260];
+	buf[0] = sig->params[0];
+	if (sig->n_params > 2) memcpy (&buf[1], &sig->params[2], (sig->n_params - 2) * sizeof (uint32_t));
+	return az_signature_get_type (sig->head_type, sig->sig_flags, sig->n_params - 1, buf);
+}
+
 const AZSignature *
 az_signature_from_type (unsigned int type)
 {
@@ -480,7 +528,7 @@ az_function_signature_new(unsigned int flags, unsigned int ret_type, unsigned in
 	sig->sig_flags = flags;
 	sig->params[0] = ret_type;
 	memcpy (AZ_SIGNATURE_ARG_TYPES(sig), arg_types, n_args * sizeof (uint32_t));
-    return signature_new_from_template(sig);
+    return signature_new_from_template(sig, NULL);
 }
 
 const AZFunctionSignature *
@@ -502,7 +550,7 @@ az_function_signature_new_va(unsigned int flags, unsigned int ret_type, unsigned
 		dst_args[i] = va_arg (ap, unsigned int);
 	}
 	va_end (ap);
-	return signature_new_from_template(sig);
+	return signature_new_from_template(sig, NULL);
 }
 
 const AZFunctionSignature *
@@ -521,5 +569,5 @@ az_function_signature_new_with_this(unsigned int flags, unsigned int this_type, 
 	sig->params[0] = ret_type;
 	if (this_type) sig->params[sig->n_params++] = this_type;
 	for (i = 0; i < n_args; i++) sig->params[sig->n_params++] = arg_types[i];
-    return signature_new_from_template(sig);
+    return signature_new_from_template(sig, NULL);
 }

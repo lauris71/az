@@ -24,6 +24,7 @@ set(AZ_HEADERS
 	reference.h
 	serialization.h
 	signature.h
+	specialized-method.h
 	string.h
 	types.h
 	value.h
@@ -53,6 +54,7 @@ set(AZ_SOURCES
 	reference.c
 	serialization.c
 	signature.c
+	specialized-method.c
 	string.c
 	types.c
 	value.c

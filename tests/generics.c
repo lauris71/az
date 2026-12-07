@@ -27,6 +27,8 @@
 #include <az/collections/map.h>
 #include <az/classes/value-array.h>
 #include <az/field.h>
+#include <az/function.h>
+#include <az/string.h>
 #include <az/reference-of.h>
 
 #include "unity/unity.h"
@@ -101,12 +103,34 @@ static void
 gcoll_class_init (AZClass *klass)
 {
 	klass->generic_idx = (uint16_t) az_register_generics (&gcoll_generics);
+	/* item : T (Phase 4 declaration) */
+	az_class_define_property_value (klass, 0, (const uint8_t *) "item", AZ_TYPE_VAR (0), 0, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_VALUE, 0);
+}
+
+/* The hidden-receiver target: args[0] is the bound receiver typecode */
+static int
+gmap_make (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 2 || !args[0].impl || !args[1].impl) return AZ_INVALID_VALUE;
+	*ret_impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32);
+	ret_val->int32_v = (int32_t) args[0].uint32_v;
+	return AZ_OK;
 }
 
 static void
 gmap_class_init (AZClass *klass)
 {
 	klass->generic_idx = (uint16_t) az_register_generics (&gmap_generics);
+	/* slot : V (Phase 4 declaration) */
+	az_class_define_property_value (klass, 0, (const uint8_t *) "slot", AZ_TYPE_VAR (1), 0, AZ_FIELD_INSTANCE, AZ_FIELD_WRITE_VALUE, 0);
+	/* get : function (K) V (specialized method declaration) */
+	const AZFunctionSignature *get_sig = az_function_signature_new (0, AZ_TYPE_VAR (1), 1, (const unsigned int[]) { AZ_TYPE_VAR (0) });
+	az_class_define_method (klass, 1, (const uint8_t *) "get", get_sig, NULL);
+	/* make : hidden-receiver slot - the declared signature is (type, K) -> V,
+	 * the call shape is (K) -> V */
+	const AZFunctionSignature *make_sig = az_function_signature_new (0, AZ_TYPE_VAR (1), 2, (const unsigned int[]) { AZ_TYPE_UINT32, AZ_TYPE_VAR (0) });
+	az_class_define_specialized_method (klass, 2, (const uint8_t *) "make", make_sig, gmap_make);
 }
 
 static void
@@ -164,10 +188,10 @@ generic_toys_init (void)
 {
 	if (gcoll_type) return;
 	TEST_ASSERT_NOT_NULL (az_register_interface_type (&gcoll_type, (const unsigned char *) "gcoll", AZ_TYPE_COLLECTION,
-		sizeof (GCollClass), sizeof (GCollImplementation), 0, AZ_FLAG_ABSTRACT, 0, 0,
+		sizeof (GCollClass), sizeof (GCollImplementation), 0, AZ_FLAG_ABSTRACT, 0, 1,
 		(void (*) (AZClass *)) gcoll_class_init, NULL, NULL, NULL));
 	TEST_ASSERT_NOT_NULL (az_register_interface_type (&gmap_type, (const unsigned char *) "gmap", gcoll_type,
-		sizeof (GMapClass), sizeof (GMapImplementation), 0, AZ_FLAG_ABSTRACT, 0, 0,
+		sizeof (GMapClass), sizeof (GMapImplementation), 0, AZ_FLAG_ABSTRACT, 0, 3,
 		(void (*) (AZClass *)) gmap_class_init, NULL, NULL, NULL));
 	TEST_ASSERT_NOT_NULL (az_register_type (&gcont_type, (const unsigned char *) "gcont", AZ_TYPE_STRUCT,
 		sizeof (GContClass), 2 * sizeof (uint32_t), 0, 1, 0, gcont_class_init, NULL, NULL));
@@ -233,6 +257,74 @@ test_generics (void)
 	uint32_t ftmpl = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_VAR (0), AZ_TYPE_VAR (1), AZ_TYPE_VAR (2) });
 	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32, AZ_TYPE_DOUBLE }),
 		az_signature_instantiate (ftmpl, 3, fargs));
+
+	/* Lookup reports the defining class as parameterized by the query
+	 * (Phase 4.4): a gcoll property of a gcont<string,int32> query is
+	 * defined at gcoll<int32>, a gmap one at gmap<string,int32> */
+	uint32_t q_si = az_signature_get_type (gcont_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 });
+	unsigned int def_type;
+	const AZImplementation *sub_impl;
+	void *sub_inst;
+	AZString *pkey = az_string_new ((const uint8_t *) "item");
+	int pidx = az_lookup_property (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, pkey, &def_type, &sub_impl, &sub_inst);
+	TEST_ASSERT_TRUE (pidx >= 0);
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 }), def_type);
+	az_string_unref (pkey);
+	pkey = az_string_new ((const uint8_t *) "slot");
+	pidx = az_lookup_property (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, pkey, &def_type, &sub_impl, &sub_inst);
+	TEST_ASSERT_TRUE (pidx >= 0);
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 }), def_type);
+	az_string_unref (pkey);
+	/* Writable parameterized property: the store check runs against the
+	 * instantiated type (the Phase 4 soundness gate) */
+	void *cinst = az_instance_new (gcont_type);
+	TEST_ASSERT_NOT_NULL (cinst);
+	int32_t iv = 7;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_set_property_by_key (q_si, AZ_IMPL_FROM_TYPE (gcont_type), cinst, (const uint8_t *) "slot", AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), &iv));
+	double dv = 3.5;
+	/* Expected assertion noise: a double does not fit slot : int32 */
+	TEST_ASSERT_EQUAL_INT (AZ_INVALID_VALUE, az_set_property_by_key (q_si, AZ_IMPL_FROM_TYPE (gcont_type), cinst, (const uint8_t *) "slot", AZ_IMPL_FROM_TYPE (AZ_TYPE_DOUBLE), &dv));
+	/* The same field follows the query's parameters */
+	uint32_t q_fd = az_signature_get_type (gcont_type, 0, 2, (const uint32_t[]) { AZ_TYPE_FLOAT, AZ_TYPE_DOUBLE });
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_set_property_by_key (q_fd, AZ_IMPL_FROM_TYPE (gcont_type), cinst, (const uint8_t *) "slot", AZ_IMPL_FROM_TYPE (AZ_TYPE_DOUBLE), &dv));
+	az_instance_delete (gcont_type, cinst);
+	/* Function matching runs against the specialized signature:
+	 * get : function(K) V is function(string) int32 for gmap<string,int32> */
+	uint32_t req_ok = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_STRING });
+	uint32_t req_bad = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_DOUBLE });
+	AZString *gkey = az_string_new ((const uint8_t *) "get");
+	int fidx = az_lookup_function (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, gkey, req_ok, &def_type, NULL, NULL);
+	TEST_ASSERT_TRUE (fidx >= 0);
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 }), def_type);
+	TEST_ASSERT_TRUE (az_lookup_function (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, gkey, req_bad, &def_type, NULL, NULL) < 0);
+	az_string_unref (gkey);
+
+	/* AZSpecializedMethod (Phase 4.5): a hidden-receiver slot fetch returns
+	 * the bound adapter - the call shape elides the receiver and invoke
+	 * prepends the receiver typecode as the target's first argument */
+	uint32_t make_req = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_STRING });
+	const AZImplementation *bimpl;
+	AZValue bval;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_function_by_key (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, (const uint8_t *) "make", make_req, &bimpl, &bval, sizeof (bval)));
+	const AZImplementation *vimpl;
+	void *vinst = az_value_get_inst (bimpl, &bval, &vimpl);
+	AZFunctionInstance *bfn_inst = NULL;
+	const AZFunctionImplementation *bfn = (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) &bfn_inst);
+	TEST_ASSERT_NOT_NULL (bfn);
+	/* The adapter presents the call shape */
+	TEST_ASSERT_EQUAL_UINT (make_req, az_function_get_signature (bfn, bfn_inst)->sig_type);
+	AZString *mstr = az_string_new ((const uint8_t *) "x");
+	AZStoreElement margs[1] = { { .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_STRING), .string = mstr } };
+	AZValue mdata[1] = { 0 };
+	AZValue mret;
+	const AZImplementation *mret_impl = NULL;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (bfn, bfn_inst, 1, margs, mdata, &mret_impl, &mret, sizeof (mret), NULL));
+	/* The target received the query typecode as the hidden first argument */
+	TEST_ASSERT_EQUAL_INT ((int32_t) q_si, mret.int32_v);
+	az_string_unref (mstr);
+	/* The wrong call shape does not resolve */
+	uint32_t make_bad = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_DOUBLE });
+	TEST_ASSERT_TRUE (az_get_function_by_key (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, (const uint8_t *) "make", make_bad, &bimpl, &bval, sizeof (bval)) < 0);
 
 	/* Signature interning: structural, per-head */
 	uint32_t gcoll_i32 = az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
