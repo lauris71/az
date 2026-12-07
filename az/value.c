@@ -90,7 +90,7 @@ void az_value_delete_array(const AZImplementation *impl, void *data, unsigned in
 	arikkei_aligned_free(data);
 }
 
-static AZConversionResult
+static int
 az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type, unsigned int autobox, unsigned int transfer)
 {
 	/* Nothing can be converted to NONE */
@@ -121,7 +121,7 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 		if (AZ_TYPE_IS_ARITHMETIC (to_type) && AZ_TYPE_IS_ARITHMETIC (src_type)) {
 			if (az_primitive_can_convert (to_type, src_type) <= conversion_type) {
 				/* In-place safe (az_convert_arithmetic_type allows to_val == from_val) */
-				AZConversionResult res = (AZConversionResult) az_convert_arithmetic_type (to_type, dst_val, src_type, src_val);
+				int res = az_convert_arithmetic_type (to_type, dst_val, src_type, src_val);
 				*dst_impl = AZ_IMPL_FROM_TYPE(to_type);
 				return res;
 			}
@@ -284,13 +284,13 @@ az_value_convert_internal (const AZImplementation **dst_impl, AZValue *dst_val, 
 	return AZ_CONVERSION_FAILED;
 }
 
-AZConversionResult
+int
 az_value_convert (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type)
 {
 	return az_value_convert_internal (dst_impl, dst_val, dst_size, src_impl, src_val, to_type, conversion_type, 1, 0);
 }
 
-AZConversionResult
+int
 az_value_convert_in_place (const AZImplementation **impl, AZValue *val, unsigned int size, unsigned int to_type, AZConversionType conversion_type)
 {
 	/* In-place conversion (dst == src), boxing if needed */

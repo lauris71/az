@@ -237,7 +237,7 @@ az_packed_value_transfer_string (AZPackedValue *value, AZString *str)
  * @param conversion_type the maximum allowed conversion category
  * @return the conversion result (AZ_CONVERSION_EXACT/ROUNDED/CLAMPED/FAILED)
  */
-AZConversionResult az_packed_value_convert (AZPackedValue *dst, const AZImplementation *from_impl, const AZValue *from_val, unsigned int to_type, AZConversionType conversion_type);
+int az_packed_value_convert (AZPackedValue *dst, const AZImplementation *from_impl, const AZValue *from_val, unsigned int to_type, AZConversionType conversion_type);
 
 static inline int
 az_packed_value_set_from_type_value (AZPackedValue *dst, unsigned int type, const AZValue *val)

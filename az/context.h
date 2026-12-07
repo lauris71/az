@@ -84,6 +84,39 @@ enum AZExceptionType {
      * Category: RUNTIME
      */
     AZ_EXCEPTION_SIGNATURE_MISMATCH,
+    /**
+     * @brief The requested item (element, key, property) does not exist
+     *
+     * Collates AZ_NOT_FOUND and AZ_NO_SUCH_PROPERTY.
+     *
+     * Category: RUNTIME
+     */
+    AZ_EXCEPTION_NOT_FOUND,
+    /**
+     * @brief The operation is not accessible for the given instance
+     *
+     * Collates AZ_VALUE_NOT_READABLE, AZ_VALUE_NOT_WRITABLE and AZ_VALUE_IS_FINAL -
+     * the catch side rarely needs to distinguish these.
+     *
+     * Category: RUNTIME
+     */
+    AZ_EXCEPTION_INVALID_ACCESS,
+    /**
+     * @brief The operation is not supported by the given type
+     *
+     * Collates AZ_NOT_IMPLEMENTED.
+     *
+     * Category: RUNTIME
+     */
+    AZ_EXCEPTION_NOT_SUPPORTED,
+    /**
+     * @brief Generic IO failure
+     *
+     * Collates AZ_IO_ERROR and AZ_INSUFFICIENT_SPACE.
+     *
+     * Category: IO
+     */
+    AZ_EXCEPTION_IO_ERROR,
     AZ_NUM_EXCEPTIONS
 };
 
@@ -115,6 +148,15 @@ void az_exception_set(AZException *exc, unsigned int type, uint64_t category, co
 void az_exception_clear(AZException *exc);
 
 uint64_t az_get_exception_category(unsigned int type);
+
+/**
+ * @brief Map an az function result to the exception type a throw would use
+ *
+ * The mapping collates related error codes into the smaller catch-side
+ * exception set (see AZExceptionType docs); results >= 0 map to
+ * AZ_EXCEPTION_NONE. Unknown codes map to AZ_EXCEPTION_SYSTEM.
+ */
+unsigned int az_get_exception_from_result (int result);
 
 struct _AZContext {
     AZException exc;

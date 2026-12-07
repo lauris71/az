@@ -474,7 +474,7 @@ void az_value_delete_array(const AZImplementation *impl, void *data, unsigned in
  * @param conversion_type the maximum allowed conversion category
  * @return the conversion result (AZ_CONVERSION_EXACT/ROUNDED/CLAMPED/FAILED)
  */
-AZConversionResult az_value_convert (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type);
+int az_value_convert (const AZImplementation **dst_impl, AZValue *dst_val, unsigned int dst_size, const AZImplementation *src_impl, const AZValue *src_val, unsigned int to_type, AZConversionType conversion_type);
 
 /**
  * @brief Convert a value in place (dst == src), boxing/unboxing if needed
@@ -482,7 +482,7 @@ AZConversionResult az_value_convert (const AZImplementation **dst_impl, AZValue 
  * Like az_value_convert, but the value is converted in place. The result obeys
  * the size argument (structs <= size are in plain form, bigger ones are boxed).
  */
-AZConversionResult az_value_convert_in_place (const AZImplementation **impl, AZValue *val, unsigned int size, unsigned int to_type, AZConversionType conversion_type);
+int az_value_convert_in_place (const AZImplementation **impl, AZValue *val, unsigned int size, unsigned int to_type, AZConversionType conversion_type);
 
 /**
  * @brief Get the string representation of a value

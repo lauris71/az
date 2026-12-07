@@ -74,12 +74,9 @@ typedef enum AZConversionResult {
      * @brief The conversion resulted in clamping of value
      *
      */
-    AZ_CONVERSION_CLAMPED,
-    /**
-     * @brief The conversion was not possible
-     *
-     */
-    AZ_CONVERSION_FAILED
+    AZ_CONVERSION_CLAMPED
+    /* A conversion that is not possible reports AZ_CONVERSION_FAILED,
+     * which is an AZErrorCode (az/az.h), not a member of this result family */
 } AZConversionResult;
 
 /**
@@ -95,7 +92,7 @@ typedef enum AZConversionResult {
 AZConversionType az_type_get_conversion_to (unsigned int type, unsigned int to_type);
 
 /* Return status, type has to be arithmetic, safe to have to_val == from_val */
-AZConversionResult az_convert_arithmetic_type (unsigned int to_type, AZValue *to_val, unsigned int from_type, const AZValue *from_val);
+int az_convert_arithmetic_type (unsigned int to_type, AZValue *to_val, unsigned int from_type, const AZValue *from_val);
 
 #ifdef __cplusplus
 }

@@ -57,6 +57,7 @@ static void test_value_array();
 static void test_delegation();
 
 void test_array_list();
+void test_context();
 void test_hash_map(void);
 void test_hash_set(void);
 void test_call_native();
@@ -94,6 +95,8 @@ main(int argc, const char *argv[])
             RUN_TEST(test_boxed_value);
         } else if (!strcmp(argv[i], "array-list")) {
             RUN_TEST(test_array_list);
+        } else if (!strcmp(argv[i], "context")) {
+            RUN_TEST(test_context);
         } else if (!strcmp(argv[i], "array")) {
             RUN_TEST(test_array);
         } else if (!strcmp(argv[i], "call-native")) {

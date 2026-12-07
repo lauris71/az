@@ -73,7 +73,7 @@ az_packed_value_set_reference (AZPackedValue *val, unsigned int type, AZReferenc
 	if (ref) az_reference_ref (ref);
 }
 
-AZConversionResult
+int
 az_packed_value_convert (AZPackedValue *dst, const AZImplementation *from_impl, const AZValue *from_val, unsigned int to_type, AZConversionType conversion_type)
 {
 	if (from_val == &dst->v) {
@@ -83,7 +83,7 @@ az_packed_value_convert (AZPackedValue *dst, const AZImplementation *from_impl, 
 	/* Convert into scratch storage so dst is untouched unless the conversion succeeds */
 	AZPackedValue tmp;
 	const AZImplementation *tmp_impl;
-	AZConversionResult result = az_value_convert (&tmp_impl, &tmp.v, sizeof (tmp.v), from_impl, from_val, to_type, conversion_type);
+	int result = az_value_convert (&tmp_impl, &tmp.v, sizeof (tmp.v), from_impl, from_val, to_type, conversion_type);
 	if (result == AZ_CONVERSION_FAILED) return result;
 	az_packed_value_clear (dst);
 	dst->impl = tmp_impl;

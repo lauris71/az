@@ -203,7 +203,7 @@ test_methods(void)
 	TEST_ASSERT_EQUAL_INT (7, ret.int32_v);
 	/* out of bounds */
 	args[1].int64_v = 5;
-	TEST_ASSERT_EQUAL_INT (AZ_NOT_FOUND, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_INT (AZ_OUT_OF_BOUNDS, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
 	/* remove(index) */
 	args[1].int64_v = 0;
 	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (remove_fn, remove_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));

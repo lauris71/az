@@ -190,7 +190,7 @@ array_list_insert_method (unsigned int n_args, AZStoreElement *args, AZValue *da
 	AZArrayList *alist = (AZArrayList *) args[0].block;
 	int64_t pos = args[1].int64_v;
 	if (pos < 0) return AZ_INVALID_VALUE;
-	if ((uint64_t) pos > alist->size) return AZ_NOT_FOUND;
+	if ((uint64_t) pos > alist->size) return AZ_OUT_OF_BOUNDS;
 	return az_array_list_insert (alist, (unsigned int) pos, args[2].impl, az_value_store_instance_at (args, 2, data));
 }
 
@@ -202,7 +202,7 @@ array_list_set_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
 	AZArrayList *alist = (AZArrayList *) args[0].block;
 	int64_t pos = args[1].int64_v;
 	if (pos < 0) return AZ_INVALID_VALUE;
-	if ((uint64_t) pos >= alist->size) return AZ_NOT_FOUND;
+	if ((uint64_t) pos >= alist->size) return AZ_OUT_OF_BOUNDS;
 	return az_array_list_set_element (alist, (unsigned int) pos, args[2].impl, az_value_store_instance_at (args, 2, data));
 }
 
@@ -214,7 +214,7 @@ array_list_get_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
 	AZArrayList *alist = (AZArrayList *) args[0].block;
 	int64_t pos = args[1].int64_v;
 	if (pos < 0) return AZ_INVALID_VALUE;
-	if ((uint64_t) pos >= alist->size) return AZ_NOT_FOUND;
+	if ((uint64_t) pos >= alist->size) return AZ_OUT_OF_BOUNDS;
 	AZValue val;
 	const AZImplementation *impl = az_list_get_element (&AZArrayListKlass->list_impl, alist, (unsigned int) pos, &val, sizeof (val));
 	if (!impl) return AZ_NOT_FOUND;
@@ -229,7 +229,7 @@ array_list_remove_method (unsigned int n_args, AZStoreElement *args, AZValue *da
 	AZArrayList *alist = (AZArrayList *) args[0].block;
 	int64_t pos = args[1].int64_v;
 	if (pos < 0) return AZ_INVALID_VALUE;
-	if ((uint64_t) pos >= alist->size) return AZ_NOT_FOUND;
+	if ((uint64_t) pos >= alist->size) return AZ_OUT_OF_BOUNDS;
 	return az_array_list_remove (alist, (unsigned int) pos);
 }
 

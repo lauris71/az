@@ -53,7 +53,11 @@ static uint64_t exc_categories[] = {
     AZ_EXCEPTION_CATEGORY_RUNTIME,
     AZ_EXCEPTION_CATEGORY_RUNTIME,
     AZ_EXCEPTION_CATEGORY_RUNTIME,
-    AZ_EXCEPTION_CATEGORY_RUNTIME
+    AZ_EXCEPTION_CATEGORY_RUNTIME,
+    AZ_EXCEPTION_CATEGORY_RUNTIME,
+    AZ_EXCEPTION_CATEGORY_RUNTIME,
+    AZ_EXCEPTION_CATEGORY_RUNTIME,
+    AZ_EXCEPTION_CATEGORY_IO
 };
 
 static_assert(sizeof(exc_categories) / sizeof(exc_categories[0]) == AZ_NUM_EXCEPTIONS, "Exception category names out of sync with categories");
@@ -65,6 +69,32 @@ az_get_exception_category(unsigned int type)
         return exc_categories[type];
     }
     return 0;
+}
+
+unsigned int
+az_get_exception_from_result (int result)
+{
+    if (result >= 0) return AZ_EXCEPTION_NONE;
+    switch (result) {
+    case AZ_OUT_OF_MEMORY: return AZ_EXCEPTION_OUT_OF_MEMORY;
+    case AZ_NULL_DESTINATION:
+    case AZ_NULL_VALUE: return AZ_EXCEPTION_NULL_DEREFERENCE;
+    case AZ_INVALID_TYPE: return AZ_EXCEPTION_INVALID_TYPE;
+    case AZ_INVALID_VALUE:
+    case AZ_CONVERSION_FAILED: return AZ_EXCEPTION_INVALID_VALUE;
+    case AZ_OUT_OF_BOUNDS: return AZ_EXCEPTION_OUT_OF_BOUNDS;
+    case AZ_NOT_FOUND:
+    case AZ_NO_SUCH_PROPERTY: return AZ_EXCEPTION_NOT_FOUND;
+    case AZ_VALUE_NOT_READABLE:
+    case AZ_VALUE_NOT_WRITABLE:
+    case AZ_VALUE_IS_FINAL: return AZ_EXCEPTION_INVALID_ACCESS;
+    case AZ_NOT_IMPLEMENTED: return AZ_EXCEPTION_NOT_SUPPORTED;
+    case AZ_IO_ERROR:
+    case AZ_INSUFFICIENT_SPACE: return AZ_EXCEPTION_IO_ERROR;
+    case AZ_SIGNATURE_MISMATCH: return AZ_EXCEPTION_SIGNATURE_MISMATCH;
+    case AZ_INTERNAL_INCONSISTENCY:
+    default: return AZ_EXCEPTION_SYSTEM;
+    }
 }
 
 #ifdef __cplusplus

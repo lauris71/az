@@ -811,7 +811,7 @@ convert_double (unsigned int to_type, AZValue *to_val, double val)
 	return result;
 }
 
-AZConversionResult
+int
 az_convert_arithmetic_type (unsigned int to_type, AZValue *to_val, unsigned int from_type, const AZValue *from_val)
 {
 	unsigned int result = 0;

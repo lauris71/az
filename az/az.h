@@ -97,6 +97,18 @@ enum AZErrorCode {
 	 */
 	AZ_INSUFFICIENT_SPACE = -14,
 	/**
+	 * @brief The index or offset is out of bounds
+	 *
+	 */
+	AZ_OUT_OF_BOUNDS = -15,
+	/**
+	 * @brief The conversion between the given types is not possible
+	 *
+	 * Moved here from AZConversionResult so every error a conversion reports
+	 * is an AZErrorCode.
+	 */
+	AZ_CONVERSION_FAILED = -16,
+	/**
 	 * @brief Internal inconsistency of az data
 	 * 
 	 */
