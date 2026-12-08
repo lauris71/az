@@ -14,8 +14,14 @@
 #include <az/instance.h>
 #include <az/collections/collection.h>
 #include <az/collections/hash-set.h>
+#include <az/function.h>
+#include <az/properties.h>
+#include <az/signature.h>
 
 #include "unity/unity.h"
+
+static void test_set_new(void);
+static void test_set_methods(void);
 #include "test-types.h"
 
 #define NUM_ENTRIES 10000
@@ -415,4 +421,119 @@ test_hash_set(void)
         TEST_ASSERT_EQUAL_UINT32(0, az_hash_set_contains(hset, impl, inst));
     }
     TEST_ASSERT_EQUAL_UINT(0, hset->size);
+
+    test_set_new();
+    test_set_methods();
+}
+
+/* Hidden-receiver constructors: the slots declare (type) and (type, expected);
+ * the fetch presents the call shapes and the adapter prepends the query
+ * typecode at invoke. new(expected) never reallocates for up to expected
+ * items. */
+static void
+test_set_new(void)
+{
+	unsigned int stype = AZ_TYPE_HASH_SET;
+	uint32_t set_si = az_signature_get_type (stype, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
+	const AZImplementation *bimpl;
+	AZValue bval;
+	/* new(expected) */
+	uint32_t call_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { set_si, AZ_TYPE_INT64 });
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_function_by_key (set_si, AZ_IMPL_FROM_TYPE (stype), NULL,
+		(const uint8_t *) "new", call_sig, &bimpl, &bval, sizeof (bval)));
+	const AZImplementation *vimpl;
+	void *vinst = az_value_get_inst (bimpl, &bval, &vimpl);
+	AZFunctionInstance *fn_inst = NULL;
+	const AZFunctionImplementation *fn = (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) &fn_inst);
+	TEST_ASSERT_NOT_NULL (fn);
+	AZStoreElement args[1] = { { .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT64), .int64_v = 9 } };
+	AZValue data[1] = { 0 };
+	AZValue ret;
+	const AZImplementation *ret_impl = NULL;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (fn, fn_inst, 1, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_PTR (AZ_IMPL_FROM_TYPE (stype), ret_impl);
+	AZHashSet *hset = (AZHashSet *) ret.reference;
+	TEST_ASSERT_EQUAL_UINT (0, hset->size);
+	TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT32, hset->elem_type);
+	/* root_size = expected / 3; entries = root + expected - 1 */
+	TEST_ASSERT_EQUAL_UINT (3, hset->root_size);
+	TEST_ASSERT_EQUAL_UINT (11, hset->allocated_size);
+	/* The guarantee: up to expected items, no reallocation */
+	unsigned int allocated = hset->allocated_size;
+	for (int32_t i = 0; i < 9; i++) {
+		TEST_ASSERT_EQUAL_INT (AZ_OK, az_hash_set_insert (hset, AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), &i));
+	}
+	TEST_ASSERT_EQUAL_UINT (9, hset->size);
+	TEST_ASSERT_EQUAL_UINT (allocated, hset->allocated_size);
+	az_hash_set_unref (hset);
+	/* new(): reserves nothing beyond the minimum */
+	uint32_t empty_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 1, (const uint32_t[]) { set_si });
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_function_by_key (set_si, AZ_IMPL_FROM_TYPE (stype), NULL,
+		(const uint8_t *) "new", empty_sig, &bimpl, &bval, sizeof (bval)));
+	vinst = az_value_get_inst (bimpl, &bval, &vimpl);
+	fn = (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) &fn_inst);
+	TEST_ASSERT_NOT_NULL (fn);
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (fn, fn_inst, 0, NULL, data, &ret_impl, &ret, sizeof (ret), NULL));
+	hset = (AZHashSet *) ret.reference;
+	TEST_ASSERT_EQUAL_UINT (0, hset->size);
+	TEST_ASSERT_EQUAL_UINT (3, hset->root_size);
+	TEST_ASSERT_EQUAL_UINT (3, hset->allocated_size);
+	az_hash_set_unref (hset);
+	/* A wrong call shape does not resolve */
+	uint32_t bad_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { set_si, AZ_TYPE_STRING });
+	TEST_ASSERT_TRUE (az_get_function_by_key (set_si, AZ_IMPL_FROM_TYPE (stype), NULL,
+		(const uint8_t *) "new", bad_sig, &bimpl, &bval, sizeof (bval)) < 0);
+}
+
+/* Methods of the set<T> capability - defined on AZSet and dispatched
+ * through the set frontends (receiver-as-arg-0 convention) */
+static const AZFunctionImplementation *
+fetch_method (AZFunctionInstance **fn_inst, AZValue *bval, uint32_t set_si, const char *key, uint32_t call_sig)
+{
+	const AZImplementation *bimpl;
+	if (az_get_function_by_key (set_si, AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_SET), NULL,
+		(const uint8_t *) key, call_sig, &bimpl, bval, sizeof (*bval)) != AZ_OK) return NULL;
+	const AZImplementation *vimpl;
+	void *vinst = az_value_get_inst (bimpl, bval, &vimpl);
+	return (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) fn_inst);
+}
+
+static void
+test_set_methods(void)
+{
+	unsigned int stype = AZ_TYPE_HASH_SET;
+	/* set<int32> */
+	uint32_t set_si = az_signature_get_type (stype, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
+	/* add : (this, int32) -> void; remove : (this, int32) -> void */
+	uint32_t add_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_NONE, stype, AZ_TYPE_INT32 });
+	uint32_t remove_sig = add_sig;
+	/* Each fetched value is its own function instance - keep them apart */
+	AZValue add_val, remove_val;
+	AZFunctionInstance *add_inst = NULL, *remove_inst = NULL;
+	const AZFunctionImplementation *add_fn = fetch_method (&add_inst, &add_val, set_si, "add", add_sig);
+	TEST_ASSERT_NOT_NULL (add_fn);
+	const AZFunctionImplementation *remove_fn = fetch_method (&remove_inst, &remove_val, set_si, "remove", remove_sig);
+	TEST_ASSERT_NOT_NULL (remove_fn);
+	AZHashSet *hset = az_hash_set_new (int32_hash, int32_equal, AZ_TYPE_INT32, 31, 1234567890, 0);
+	TEST_ASSERT_NOT_NULL (hset);
+	AZStoreElement args[2] = {
+		{ .impl = AZ_IMPL_FROM_TYPE (stype), .block = hset },
+		{ .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), .int32_v = 42 },
+	};
+	AZValue data[2] = { 0 };
+	AZValue ret;
+	const AZImplementation *ret_impl = NULL;
+	/* add(el) */
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (add_fn, add_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (1, hset->size);
+	/* add(equal element) replaces */
+	args[1].int32_v = 42;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (add_fn, add_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (1, hset->size);
+	/* remove(el) */
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (remove_fn, remove_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (0, hset->size);
+	/* remove(no equal element) */
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_FOUND, az_function_invoke (remove_fn, remove_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	az_hash_set_unref (hset);
 }

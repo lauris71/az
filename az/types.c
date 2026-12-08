@@ -259,7 +259,20 @@ az_type_implements (unsigned int type, unsigned int to_type)
 		if (foreach_iface_view (az_type_get_head_class (type), sig->params, sig->n_params, match_iface_cb, &to_type)) return 1;
 		return az_type_is_a (type, to_type);
 	}
-	return az_instance_get_interface (&AZ_CLASS_FROM_TYPE(type)->impl, NULL, to_type, NULL) != NULL;
+	/* Plain type without a companion: the structural check walks the class
+	 * interface table directly - az_instance_get_interface must not be
+	 * entered from here (its walk interns parameterized views, and the
+	 * registration-time assignability guards land back in this function) */
+	{
+		const AZClass *klass = AZ_CLASS_FROM_TYPE (type);
+		if (!klass) return 0;
+		const AZIFEntry *ifentry = az_class_iface_all (klass, 0);
+		for (uint16_t i = 0; i < klass->n_ifaces_all; i++) {
+			if (ifentry->type && az_type_is_a (ifentry->type, to_type)) return 1;
+			ifentry += 1;
+		}
+	}
+	return 0;
 }
 
 /*

@@ -62,14 +62,12 @@ az_collection_get_type (void)
 static int
 collection_call_contains (unsigned int n_args, AZStoreElement *elems, AZValue *vals, const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
 {
-	const AZImplementation *impl = elems[0].impl;
-	void *inst = az_value_store_instance_at(elems, 0, vals);
-	if (impl == &AZBoxedInterfaceKlass.klass.impl) {
-		AZBoxedInterface *boxed = (AZBoxedInterface *) inst;
-		impl = boxed->impl;
-		inst = boxed->inst;
-	}
-	unsigned int contains = az_collection_contains ((AZCollectionImplementation *) impl, (AZCollection *) inst, elems[1].impl, az_value_store_instance_at(elems, 1, vals));
+	/* Total at runtime: the call boundary is typed by the specialized
+	 * signature, and a wrong-typed element answers false */
+	void *coll_inst;
+	const AZCollectionImplementation *coll_impl = (const AZCollectionImplementation *) az_instance_get_interface (elems[0].impl, az_value_store_instance_at (elems, 0, vals), AZ_TYPE_COLLECTION, &coll_inst);
+	if (!coll_impl) return AZ_INVALID_TYPE;
+	unsigned int contains = az_collection_contains (coll_impl, (AZCollection *) coll_inst, elems[1].impl, az_value_store_instance_at(elems, 1, vals));
 	*ret_impl = AZ_IMPL_FROM_TYPE(AZ_TYPE_BOOLEAN);
 	ret_val->boolean_v = contains;
 	return AZ_OK;
@@ -93,7 +91,9 @@ static void
 collection_class_init (AZCollectionClass *klass)
 {
 	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&collection_generics);
-	az_class_define_method_va ((AZClass *) klass, FUNC_CONTAINS, (const uint8_t *) "contains", collection_call_contains, AZ_TYPE_BOOLEAN, 1, AZ_TYPE_ANY);
+		/* contains : (this, T) -> bool - specialized to the element type, so the
+	 * call boundary is strict (a non-T argument does not match) */
+	az_class_define_method_va ((AZClass *) klass, FUNC_CONTAINS, (const uint8_t *) "contains", collection_call_contains, AZ_TYPE_BOOLEAN, 1, AZ_TYPE_VAR (0));
 	az_class_define_method_va ((AZClass *) klass, FUNC_GET_ITERATOR, (const uint8_t *) "getIterator", collection_call_get_iterator, AZ_TYPE_ANY, 0);
 	az_class_define_property ((AZClass *) klass, PROP_SIZE, (const uint8_t *) "size", AZ_TYPE_UINT64, 0, AZ_FIELD_INSTANCE, AZ_FIELD_READ_METHOD, 0, 0, NULL, NULL);
 	klass->iface_class.klass.get_property = collection_get_property;

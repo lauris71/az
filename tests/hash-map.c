@@ -15,10 +15,16 @@
 #include <az/collections/map.h>
 #include <az/collections/set.h>
 #include <az/collections/hash-map.h>
+#include <az/function.h>
+#include <az/properties.h>
+#include <az/signature.h>
 
 #include "unity/unity.h"
 
 #define NUM_ENTRIES 10000
+
+static void test_map_new(void);
+static void test_map_methods(void);
 
 static uint64_t
 int32_hash(const AZImplementation *key_impl, const void *key_inst, uint64_t seed)
@@ -382,4 +388,135 @@ test_hash_map(void)
     test_overwrite_remove_val(keys, vals, NUM_ENTRIES);
 
     test_null_admission();
+
+    test_map_new();
+    test_map_methods();
+}
+
+/* Hidden-receiver constructors: the slots declare (type) and (type, expected);
+ * the fetch presents the call shapes and the adapter prepends the query
+ * typecode at invoke. new(expected) never reallocates for up to expected
+ * items. */
+static void
+test_map_new(void)
+{
+	unsigned int mtype = AZ_TYPE_HASH_MAP;
+	/* map-style query with distinct key/value types catches any parameter swap */
+	uint32_t map_si = az_signature_get_type (mtype, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_INT64 });
+	const AZImplementation *bimpl;
+	AZValue bval;
+	/* new(expected) */
+	uint32_t call_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { map_si, AZ_TYPE_INT64 });
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_function_by_key (map_si, AZ_IMPL_FROM_TYPE (mtype), NULL,
+		(const uint8_t *) "new", call_sig, &bimpl, &bval, sizeof (bval)));
+	const AZImplementation *vimpl;
+	void *vinst = az_value_get_inst (bimpl, &bval, &vimpl);
+	AZFunctionInstance *fn_inst = NULL;
+	const AZFunctionImplementation *fn = (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) &fn_inst);
+	TEST_ASSERT_NOT_NULL (fn);
+	AZStoreElement args[1] = { { .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT64), .int64_v = 9 } };
+	AZValue data[1] = { 0 };
+	AZValue ret;
+	const AZImplementation *ret_impl = NULL;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (fn, fn_inst, 1, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_PTR (AZ_IMPL_FROM_TYPE (mtype), ret_impl);
+	AZHashMap *hmap = (AZHashMap *) ret.reference;
+	TEST_ASSERT_EQUAL_UINT (0, hmap->size);
+	TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT32, hmap->key_type);
+	TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT64, hmap->val_type);
+	/* root_size = expected / 3; entries = root + expected - 1 */
+	TEST_ASSERT_EQUAL_UINT (3, hmap->root_size);
+	TEST_ASSERT_EQUAL_UINT (11, hmap->allocated_size);
+	/* The guarantee: up to expected items, no reallocation */
+	unsigned int allocated = hmap->allocated_size;
+	for (int32_t i = 0; i < 9; i++) {
+		int64_t v = i;
+		TEST_ASSERT_EQUAL_INT (AZ_OK, az_hash_map_insert (hmap, AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), &i, AZ_IMPL_FROM_TYPE (AZ_TYPE_INT64), &v));
+	}
+	TEST_ASSERT_EQUAL_UINT (9, hmap->size);
+	TEST_ASSERT_EQUAL_UINT (allocated, hmap->allocated_size);
+	az_hash_map_unref (hmap);
+	/* new(): reserves nothing beyond the minimum */
+	uint32_t empty_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 1, (const uint32_t[]) { map_si });
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_function_by_key (map_si, AZ_IMPL_FROM_TYPE (mtype), NULL,
+		(const uint8_t *) "new", empty_sig, &bimpl, &bval, sizeof (bval)));
+	vinst = az_value_get_inst (bimpl, &bval, &vimpl);
+	fn = (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) &fn_inst);
+	TEST_ASSERT_NOT_NULL (fn);
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (fn, fn_inst, 0, NULL, data, &ret_impl, &ret, sizeof (ret), NULL));
+	hmap = (AZHashMap *) ret.reference;
+	TEST_ASSERT_EQUAL_UINT (0, hmap->size);
+	TEST_ASSERT_EQUAL_UINT (3, hmap->root_size);
+	TEST_ASSERT_EQUAL_UINT (3, hmap->allocated_size);
+	az_hash_map_unref (hmap);
+	/* A wrong call shape does not resolve */
+	uint32_t bad_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { map_si, AZ_TYPE_STRING });
+	TEST_ASSERT_TRUE (az_get_function_by_key (map_si, AZ_IMPL_FROM_TYPE (mtype), NULL,
+		(const uint8_t *) "new", bad_sig, &bimpl, &bval, sizeof (bval)) < 0);
+}
+
+/* Methods of the map<K,V> capability - defined on AZMap and dispatched
+ * through the map frontends (receiver-as-arg-0 convention) */
+static const AZFunctionImplementation *
+fetch_method (AZFunctionInstance **fn_inst, AZValue *bval, uint32_t map_si, const char *key, uint32_t call_sig)
+{
+	const AZImplementation *bimpl;
+	if (az_get_function_by_key (map_si, AZ_IMPL_FROM_TYPE (AZ_TYPE_HASH_MAP), NULL,
+		(const uint8_t *) key, call_sig, &bimpl, bval, sizeof (*bval)) != AZ_OK) return NULL;
+	const AZImplementation *vimpl;
+	void *vinst = az_value_get_inst (bimpl, bval, &vimpl);
+	return (const AZFunctionImplementation *) az_instance_get_interface (vimpl, vinst, AZ_TYPE_FUNCTION, (void **) fn_inst);
+}
+
+static void
+test_map_methods(void)
+{
+	unsigned int mtype = AZ_TYPE_HASH_MAP;
+	/* map<int32, int64> - distinct key/value types catch any parameter swap */
+	uint32_t map_si = az_signature_get_type (mtype, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_INT64 });
+	/* set : (this, int32, int64) -> void; get : (this, int32) -> int64; remove : (this, int32) -> void */
+	uint32_t set_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 4, (const uint32_t[]) { AZ_TYPE_NONE, mtype, AZ_TYPE_INT32, AZ_TYPE_INT64 });
+	uint32_t get_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_INT64, mtype, AZ_TYPE_INT32 });
+	uint32_t remove_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_NONE, mtype, AZ_TYPE_INT32 });
+	/* Each fetched value is its own function instance - keep them apart */
+	AZValue set_val, get_val, remove_val;
+	AZFunctionInstance *set_inst = NULL, *get_inst = NULL, *remove_inst = NULL;
+	const AZFunctionImplementation *set_fn = fetch_method (&set_inst, &set_val, map_si, "set", set_sig);
+	TEST_ASSERT_NOT_NULL (set_fn);
+	const AZFunctionImplementation *get_fn = fetch_method (&get_inst, &get_val, map_si, "get", get_sig);
+	TEST_ASSERT_NOT_NULL (get_fn);
+	const AZFunctionImplementation *remove_fn = fetch_method (&remove_inst, &remove_val, map_si, "remove", remove_sig);
+	TEST_ASSERT_NOT_NULL (remove_fn);
+	AZHashMap *hmap = az_hash_map_new (int32_hash, int32_equal, AZ_TYPE_INT32, AZ_TYPE_INT64, 8, 1234567890, 4, 8);
+	TEST_ASSERT_NOT_NULL (hmap);
+	AZStoreElement args[3] = {
+		{ .impl = AZ_IMPL_FROM_TYPE (mtype), .block = hmap },
+		{ .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), .int32_v = 1 },
+		{ .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT64), .int64_v = 42 },
+	};
+	AZValue data[3] = { 0 };
+	AZValue ret;
+	const AZImplementation *ret_impl = NULL;
+	/* set(key, value) */
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (set_fn, set_inst, 3, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (1, hmap->size);
+	/* get(key) */
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_INT64 (42, ret.int64_v);
+	/* get(missing key) */
+	args[1].int32_v = 2;
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_FOUND, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	/* set replaces in place */
+	args[1].int32_v = 1;
+	args[2].int64_v = 43;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (set_fn, set_inst, 3, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (1, hmap->size);
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_INT64 (43, ret.int64_v);
+	/* remove(key) */
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (remove_fn, remove_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_EQUAL_UINT (0, hmap->size);
+	/* remove(missing key) */
+	TEST_ASSERT_EQUAL_INT (AZ_NOT_FOUND, az_function_invoke (remove_fn, remove_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
+	az_hash_map_unref (hmap);
 }

@@ -129,6 +129,8 @@ static const AZClassGenerics hset_generics = {
 	.get_signature = hset_get_signature,
 };
 
+static int hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, unsigned int allocated_size, uint64_t seed, unsigned int elem_size);
+
 static AZHashSetEntry *
 hset_allocate_entries(const AZHashSet *hset, unsigned int size, unsigned int root_size)
 {
@@ -138,7 +140,10 @@ hset_allocate_entries(const AZHashSet *hset, unsigned int size, unsigned int roo
     for (unsigned int i = root_size; i < size - 1; i++) {
         *((unsigned int *) ((char *) entries + i * hset->entry_size)) = i + 1;
     }
-    *((unsigned int *) ((char *) entries + (size - 1) * hset->entry_size)) = END;
+    /* With size == root_size every slot is a bucket root - no free-list tail */
+    if (size > root_size) {
+        *((unsigned int *) ((char *) entries + (size - 1) * hset->entry_size)) = END;
+    }
 	return entries;
 }
 
@@ -189,7 +194,7 @@ az_hash_set_get_type (void)
 	if (!hset_type) {
 		hset_class = (AZHashSetClass *) az_register_type (&hset_type, (const unsigned char *) "AZHashSet", AZ_TYPE_REFERENCE,
 			sizeof(AZHashSetClass), sizeof(AZHashSet), AZ_FLAG_FINAL | AZ_FLAG_ZERO_MEMORY,
-			1, 0,
+			1, 2,
 			(void (*) (AZClass *)) hset_class_init,
             NULL,
             (void (*) (const AZImplementation *, void *)) hset_instance_finalize);
@@ -199,11 +204,51 @@ az_hash_set_get_type (void)
 	return t;
 }
 
+/* The hidden-receiver constructor: the receiver typecode carries the element
+ * type parameter. The same handler serves both arities - new() reserves
+ * nothing beyond the minimum, new(expected) never reallocates for up to
+ * expected items (worst case all in one bucket: one root slot + expected - 1
+ * chain nodes, so the entry array is root_size + expected - 1). */
+static int
+hset_new_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args < 1 || n_args > 2 || !args[0].impl) return AZ_INVALID_VALUE;
+	const AZSignature *q = az_signature_from_type (args[0].uint32_v);
+	if (!q || q->n_params != 1) return AZ_INVALID_TYPE;
+	unsigned int root_size = 3;
+	unsigned int allocated_size = 3;
+	if (n_args == 2) {
+		int64_t expected = args[1].int64_v;
+		if ((expected < 0) || ((uint64_t) expected > 0x7fffffff)) return AZ_INVALID_VALUE;
+		root_size = (unsigned int) expected / 3;
+		if (root_size < 3) root_size = 3;
+		allocated_size = root_size + (unsigned int) ((expected > 0) ? expected - 1 : 0);
+	}
+	AZHashSet *hset = (AZHashSet *) az_instance_new (az_hash_set_get_type ());
+	if (!hset) return AZ_OUT_OF_MEMORY;
+	if (hash_set_init (hset, NULL, NULL, q->params[0], root_size, allocated_size, az_hash_set_get_seed (), 0) != AZ_OK) {
+		az_hash_set_unref (hset);
+		return AZ_OUT_OF_MEMORY;
+	}
+	*ret_impl = AZ_IMPL_FROM_TYPE (az_hash_set_get_type ());
+	ret_val->reference = &hset->reference;
+	return AZ_OK;
+}
+
 static void
 hset_class_init (AZHashSetClass *klass)
 {
 	az_class_declare_interface((AZClass *) klass, 0, AZ_TYPE_SET, offsetof(AZHashSetClass,set_impl), 0);
 	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&hset_generics);
+	/* new() / new(expected) : (type[, expected]) -> hash-set<E> -
+	 * hidden-receiver constructors sharing one handler (arity distinguishes).
+	 * The own signature interns through the class under construction. */
+	uint32_t ret_type = az_signature_get_type_self ((AZClass *) klass, 0, 1, (const uint32_t[]) { AZ_TYPE_VAR (0) });
+	const AZFunctionSignature *new_sig = az_function_signature_new (0, ret_type, 1, (const unsigned int[]) { AZ_TYPE_UINT32 });
+	az_class_define_specialized_method ((AZClass *) klass, 0, (const unsigned char *) "new", new_sig, hset_new_method);
+	const AZFunctionSignature *new_expected_sig = az_function_signature_new (0, ret_type, 2, (const unsigned int[]) { AZ_TYPE_UINT32, AZ_TYPE_INT64 });
+	az_class_define_specialized_method ((AZClass *) klass, 1, (const unsigned char *) "new", new_expected_sig, hset_new_method);
 	klass->set_impl.collection_impl.get_element_type = hset_get_element_type;
 	klass->set_impl.collection_impl.get_size = hset_get_size;
 	klass->set_impl.collection_impl.contains = hset_contains;
@@ -256,7 +301,7 @@ hset_instance_finalize (const AZHashSetClass *klass, AZHashSet *hset)
 }
 
 static int
-hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size)
+hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, unsigned int allocated_size, uint64_t seed, unsigned int elem_size)
 {
 	arikkei_return_val_if_fail(hset != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail(el_type, AZ_INVALID_VALUE);
@@ -276,8 +321,8 @@ hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal,
 	hset->elem_size = (uint16_t) elem_capacity;
 	hset->entry_size = hset->elem_offset + elem_capacity;
 	hset->root_size = root_size;
-	hset->allocated_size = 3 * root_size;
-	hset->free = root_size;
+	hset->allocated_size = allocated_size;
+	hset->free = (allocated_size > root_size) ? root_size : END;
 	hset->entries = hset_allocate_entries(hset, hset->allocated_size, root_size);
 	if (!hset->entries) {
 		hset->root_size = 0;
@@ -286,12 +331,19 @@ hash_set_init(AZHashSet *hset, AZHashSetHashFunc hash, AZHashSetEqualFunc equal,
 	return AZ_OK;
 }
 
+uint64_t
+az_hash_set_get_seed (void)
+{
+	/* Placeholder until an az-wide random source feeds it */
+	return 0;
+}
+
 AZHashSet *
 az_hash_set_new (AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size)
 {
 	AZHashSet *hset = (AZHashSet *) az_instance_new (az_hash_set_get_type ());
 	if (!hset) return NULL;
-	if (hash_set_init (hset, hash, equal, el_type, root_size, seed, elem_size) != AZ_OK) {
+	if (hash_set_init (hset, hash, equal, el_type, root_size, 3 * root_size, seed, elem_size) != AZ_OK) {
 		az_hash_set_unref (hset);
 		return NULL;
 	}

@@ -19,6 +19,7 @@
 #include <az/extend.h>
 #include <az/field.h>
 #include <az/function.h>
+#include <az/function-value.h>
 #include <az/specialized-method.h>
 #include <az/hash.h>
 #include <az/instance.h>
@@ -428,11 +429,40 @@ az_instance_to_string_new (const AZImplementation *impl, void *inst)
 	return str;
 }
 
+/* Resolve the interface view along the type's parameterized chain: the type
+ * itself, then its mapped interface views (self entries with iface_maps
+ * applied), then the mapped parent. Mirrors the lookup walk so lookup and
+ * interface resolution always agree about locations and parameterizations. */
+static const AZImplementation *
+instance_get_interface_recursive (unsigned int type, const AZImplementation *impl, void *inst, unsigned int if_type, void **if_inst)
+{
+	if (az_type_is_a (type, if_type)) {
+		if (if_inst) *if_inst = inst;
+		return impl;
+	}
+	const AZClass *klass = az_type_get_head_class (type);
+	if (!klass) return NULL;
+	for (uint16_t i = 0; i < klass->n_ifaces_self; i++) {
+		const AZIFEntry *ifentry = az_class_iface_self (klass, i);
+		/* Skip entries whose declaration was rejected during construction */
+		if (!ifentry->type) continue;
+		unsigned int view_type = az_type_get_iface_entry_type (type, i);
+		if (view_type && az_type_is_a (view_type, if_type)) {
+			AZImplementation *sub_impl = (AZImplementation *) ((char *) impl + ifentry->impl_offset);
+			if (if_inst) *if_inst = (inst) ? (char *) inst + ifentry->inst_offset : NULL;
+			return sub_impl;
+		}
+	}
+	unsigned int parent_type = az_type_get_parent_type (type);
+	if (parent_type) return instance_get_interface_recursive (parent_type, impl, inst, if_type, if_inst);
+	return NULL;
+}
+
 const AZImplementation *
 az_instance_get_interface (const AZImplementation *impl, void *inst, unsigned int if_type, void **if_inst)
 {
 	arikkei_return_val_if_fail (impl != NULL, NULL);
-	AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
+		AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
 	/* Delegating classes (boxed values/interfaces, references) answer for their content first */
 	if (klass->delegate_idx) {
 		const AZClassDelegate *delegate = az_delegates[klass->delegate_idx];
@@ -441,21 +471,17 @@ az_instance_get_interface (const AZImplementation *impl, void *inst, unsigned in
 			if (result) return result;
 		}
 	}
-	if (az_type_is_a (AZ_IMPL_TYPE(impl), if_type)) {
-		if (if_inst) *if_inst = inst;
-		return impl;
-	}
-	const AZIFEntry *ifentry = az_class_iface_all(klass, 0);
-	for (uint16_t i = 0; i < klass->n_ifaces_all; i++) {
-		if (az_type_is_a(ifentry->type, if_type)) {
-			AZImplementation *sub_impl = (AZImplementation *) ((char *) impl + ifentry->impl_offset);
-			if (if_inst) *if_inst = (char *) inst + ifentry->inst_offset;
-			return sub_impl;
-		}
-		ifentry += 1;
-	}
-	if (if_inst) *if_inst = NULL;
-	return NULL;
+	/* Plain matching first: the class shape answers every unparameterized
+	 * request without consulting instance virtuals (the function family's
+	 * signature hook resolves through this function) */
+	const AZImplementation *result = instance_get_interface_recursive (AZ_IMPL_TYPE (impl), impl, inst, if_type, if_inst);
+	if (result) return result;
+	/* Parameterized views: the instance as parameterized */
+	unsigned int type = (inst) ? az_instance_get_signature (impl, inst) : 0;
+	if (!type || (type == AZ_IMPL_TYPE (impl))) return NULL;
+	result = instance_get_interface_recursive (type, impl, inst, if_type, if_inst);
+	if (!result && if_inst) *if_inst = NULL;
+	return result;
 }
 
 const AZImplementation *
@@ -486,7 +512,7 @@ az_get_property_by_key (unsigned int type, const AZImplementation *impl, void *i
 	int idx = az_lookup_property (type, impl, inst, str, &def_type, &sub_impl, &sub_inst);
 	az_string_unref(str);
 	if (idx < 0) return idx;
-	return az_get_property_by_id (def_type, sub_impl, sub_inst, idx, dst_impl, dst_val, dst_size);
+	return az_get_property_by_id (type, def_type, sub_impl, sub_inst, idx, dst_impl, dst_val, dst_size);
 }
 
 int
@@ -501,21 +527,15 @@ az_get_function_by_key (unsigned int type, const AZImplementation *impl, void *i
 	int idx = az_lookup_function (type, impl, inst, str, sig_type, &def_type, &def_impl, &def_inst);
 	az_string_unref(str);
 	if (idx < 0) return idx;
-	const AZField *field = &az_type_get_head_class (def_type)->props_self[idx];
-	if (AZ_FIELD_IS_HIDDEN_RECEIVER (field)) {
-		/* Bind the receiver into the slot (AZSpecializedMethod): the value
-		 * presents the call shape and prepends the receiver at invoke */
-		unsigned int query = type;
-		if (!query && impl) {
-			query = az_instance_get_signature (impl, inst);
-			if (!query) query = AZ_IMPL_TYPE (impl);
-		}
-		if (dst_size < sizeof (AZSpecializedMethod)) return AZ_INSUFFICIENT_SPACE;
-		az_specialized_method_setup ((AZSpecializedMethod *) dst_val, field, def_type, query);
-		*dst_impl = AZ_IMPL_FROM_TYPE (az_specialized_method_get_type ());
-		return AZ_OK;
+	/* The property fetch presents function values as callables (hidden-receiver
+	 * slots as bound adapters, generic templates with specialized signatures).
+	 * The hidden receiver is the query typecode. */
+	unsigned int query = type;
+	if (!query && impl) {
+		query = az_instance_get_signature (impl, inst);
+		if (!query) query = AZ_IMPL_TYPE (impl);
 	}
-	return az_get_property_by_id (def_type, def_impl, def_inst, idx, dst_impl, dst_val, dst_size);
+	return az_get_property_by_id (query, def_type, def_impl, def_inst, idx, dst_impl, dst_val, dst_size);
 }
 
 int
@@ -694,7 +714,7 @@ az_set_property_by_id (unsigned int def_type, const AZImplementation *impl, void
 }
 
 int
-az_get_property_by_id(unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int idx, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size)
+az_get_property_by_id(unsigned int query_type, unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int idx, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size)
 {
 	arikkei_return_val_if_fail(def_type != 0, AZ_NULL_VALUE);
 	const AZClass *def_klass = az_type_get_head_class (def_type);
@@ -795,14 +815,33 @@ az_get_property_by_id(unsigned int def_type, const AZImplementation *impl, void 
 			az_value_copy (src->impl, prop_impl, prop_val, val_size, &src->v);
 			return AZ_OK;
 		}
-		case AZ_FIELD_READ_STORED_STATIC:
+		case AZ_FIELD_READ_STORED_STATIC: {
 			/* Packed value inside field definition */
-			if (prop->value.impl) {
-				az_value_copy (prop->value.impl, prop_impl, prop_val, val_size, &prop->value.v);
-			} else {
+			if (!prop->value.impl) {
 				*prop_impl = NULL;
+				return AZ_OK;
+			}
+			if (AZ_FIELD_IS_FUNCTION (prop) && AZ_FIELD_IS_HIDDEN_RECEIVER (prop)) {
+				/* Bind the receiver into the slot (AZSpecializedMethod): the
+				 * value presents the call shape and prepends the receiver at
+				 * invoke. The hidden receiver is the query typecode (the
+				 * defining type parameterizes the presented signature). */
+				if (val_size < sizeof (AZSpecializedMethod)) return AZ_INSUFFICIENT_SPACE;
+				az_specialized_method_setup ((AZSpecializedMethod *) prop_val, prop, def_type, query_type ? query_type : def_type);
+				*prop_impl = AZ_IMPL_FROM_TYPE (az_specialized_method_get_type ());
+				return AZ_OK;
+			}
+			az_value_copy (prop->value.impl, prop_impl, prop_val, val_size, &prop->value.v);
+			/* A method slot declared as a generic template presents its
+			 * signature specialized against the fetch query (the stored
+			 * value keeps the template; all function-family values carry
+			 * the signature as their first member) */
+			if (AZ_FIELD_IS_FUNCTION (prop) && az_type_is_generic (prop->type)) {
+				unsigned int spec_type = az_type_specialize (prop->type, def_type);
+				((AZFunctionValue *) prop_val)->signature = az_signature_from_type (spec_type);
 			}
 			return AZ_OK;
+		}
 		case AZ_FIELD_READ_METHOD:
 			*prop_impl = def_klass->get_property (impl, inst, idx, prop_val, val_size);
 			return (*prop_impl) ? AZ_OK : AZ_INTERNAL_INCONSISTENCY;

@@ -154,7 +154,19 @@ int az_set_property_by_key (unsigned int type, const AZImplementation *impl, voi
  * @param val_size result value size (value is autoboxed if size is bigger)
  * @return AZ_OK or error code
  */
-int az_get_property_by_id (unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int id, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size);
+/**
+ * @brief Fetch a property value by its lookup result
+ *
+ * The property is presented as a callable: hidden-receiver slots (methods with
+ * a bound receiver parameter) come back as specialized-method adapters and
+ * generic templates with their signature specialized against def_type.
+ *
+ * @param query_type the queried typecode - the hidden receiver bound into
+ * adapter values; 0 falls back to def_type
+ * @param def_type the defining type as parameterized by the query (the
+ * substitution source for generic templates)
+ */
+int az_get_property_by_id (unsigned int query_type, unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int id, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size);
 int az_set_property_by_id (unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int id, const AZImplementation *prop_impl, void *prop_inst);
 
 #ifdef __cplusplus

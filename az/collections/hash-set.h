@@ -97,6 +97,13 @@ unsigned int az_hash_set_get_type (void);
 AZHashSet *az_hash_set_new(AZHashSetHashFunc hash, AZHashSetEqualFunc equal, unsigned int el_type, unsigned int root_size, uint64_t seed, unsigned int elem_size);
 
 /**
+ * @brief The default hash seed for constructed instances
+ *
+ * Placeholder - an az-wide random source will feed this later.
+ */
+uint64_t az_hash_set_get_seed (void);
+
+/**
  * @brief Drop a reference (destroys the set when the last reference goes)
  */
 void az_hash_set_unref(AZHashSet *hset);

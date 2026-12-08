@@ -199,7 +199,7 @@ impl_call_getstaticProperty (unsigned int n_args, AZStoreElement *elems, AZValue
 	AZField *prop = &az_type_get_head_class (def_type)->props_self[prop_idx];
 	arikkei_return_val_if_fail (AZ_FIELD_SPEC(prop) == AZ_FIELD_CLASS, AZ_EXCEPTION_INVALID_VALUE);
 	arikkei_return_val_if_fail (AZ_FIELD_READ(prop) != AZ_FIELD_READ_NONE, AZ_EXCEPTION_INVALID_VALUE);
-	return az_get_property_by_id (def_type, sub_impl, NULL, prop_idx, ret_impl, ret_val, ret_size);
+	return az_get_property_by_id (0, def_type, sub_impl, NULL, prop_idx, ret_impl, ret_val, ret_size);
 }
 
 AZListImplementation prop_list_impl;

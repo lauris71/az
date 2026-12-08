@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include <az/instance.h>
+#include <az/properties.h>
+#include <az/string.h>
 #include <az/extend.h>
 #include <az/base.h>
 #include <az/collections/array-list.h>
@@ -117,6 +119,21 @@ test_specialized_new(void)
 	TEST_ASSERT_EQUAL_UINT (0, alist->size);
 	TEST_ASSERT_TRUE (alist->allocated_size >= 12);
 	TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT32, az_collection_get_element_type (&AZArrayListKlass->list_impl.collection_impl, (AZCollection *) alist));
+	/* The constructed instance resolves its parameterized interface views
+	 * (the azo assignment path views the result as list<E>) */
+	{
+		unsigned int list_si = az_signature_get_type (AZ_TYPE_LIST, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 });
+		void *linst = NULL;
+		const AZImplementation *limpl = az_instance_get_interface (AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), alist, list_si, &linst);
+		TEST_ASSERT_NOT_NULL (limpl);
+		TEST_ASSERT_EQUAL_PTR ((void *) &AZArrayListKlass->list_impl, (void *) limpl);
+		TEST_ASSERT_EQUAL_PTR ((void *) alist, linst);
+		/* Plain targets keep resolving */
+		linst = NULL;
+		limpl = az_instance_get_interface (AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), alist, AZ_TYPE_LIST, &linst);
+		TEST_ASSERT_NOT_NULL (limpl);
+		TEST_ASSERT_EQUAL_PTR ((void *) &AZArrayListKlass->list_impl, (void *) limpl);
+	}
 	az_array_list_unref (alist);
 	/* new(): empty, reserves nothing - the same handler, one argument less */
 	uint32_t empty_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 1, (const uint32_t[]) { alist_si });
@@ -135,6 +152,35 @@ test_specialized_new(void)
 	uint32_t bad_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { alist_si, AZ_TYPE_STRING });
 	TEST_ASSERT_TRUE (az_get_function_by_key (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL,
 		(const uint8_t *) "new", bad_sig, &bimpl, &bval, sizeof (bval)) < 0);
+	/* lookup_function + get_property_by_id present the same adapter as
+	 * get_function_by_key (the fetch is the single presentation point) */
+	{
+		AZString *key = az_string_new ((const uint8_t *) "new");
+		unsigned int def_type;
+		const AZImplementation *def_impl;
+		void *def_inst;
+		int idx = az_lookup_function (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL, key, call_sig, &def_type, &def_impl, &def_inst);
+		az_string_unref (key);
+		TEST_ASSERT_TRUE (idx >= 0);
+		AZValue fval;
+		const AZImplementation *fimpl;
+		TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_property_by_id (alist_si, def_type, def_impl, def_inst, idx, &fimpl, &fval, sizeof (fval)));
+		const AZImplementation *dvimpl;
+		void *dvinst = az_value_get_inst (fimpl, &fval, &dvimpl);
+		AZFunctionInstance *dfn_inst = NULL;
+		const AZFunctionImplementation *dfn = (const AZFunctionImplementation *) az_instance_get_interface (dvimpl, dvinst, AZ_TYPE_FUNCTION, (void **) &dfn_inst);
+		TEST_ASSERT_NOT_NULL (dfn);
+		TEST_ASSERT_EQUAL_UINT (call_sig, az_function_get_signature (dfn, dfn_inst)->sig_type);
+		AZStoreElement dargs[1] = { { .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT64), .int64_v = 4 } };
+		AZValue ddata[1] = { 0 };
+		AZValue dret;
+		const AZImplementation *dret_impl = NULL;
+		TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (dfn, dfn_inst, 1, dargs, ddata, &dret_impl, &dret, sizeof (dret), NULL));
+		AZArrayList *dalist = (AZArrayList *) dret.reference;
+		TEST_ASSERT_EQUAL_UINT (0, dalist->size);
+		TEST_ASSERT_EQUAL_UINT (AZ_TYPE_INT32, dalist->elem_type);
+		az_array_list_unref (dalist);
+	}
 }
 
 /* Fetch a method slot of array-list<int32>: the call shape carries 'this' as
@@ -211,6 +257,28 @@ test_methods(void)
 	args[1].int64_v = 0;
 	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (get_fn, get_inst, 2, args, data, &ret_impl, &ret, sizeof (ret), NULL));
 	TEST_ASSERT_EQUAL_INT (7, ret.int32_v);
+	/* contains : (this, int32) -> bool - specialized to the element type */
+	uint32_t contains_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_BOOLEAN, atype, AZ_TYPE_INT32 });
+	AZValue contains_val;
+	AZFunctionInstance *contains_inst = NULL;
+	const AZFunctionImplementation *contains_fn = fetch_method (&contains_inst, &contains_val, alist_si, "contains", contains_sig);
+	TEST_ASSERT_NOT_NULL (contains_fn);
+	AZStoreElement cargs[2] = {
+		{ .impl = AZ_IMPL_FROM_TYPE (atype), .block = alist },
+		{ .impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_INT32), .int32_v = 7 },
+	};
+	AZValue cdata[2] = { 0 };
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (contains_fn, contains_inst, 2, cargs, cdata, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_TRUE (ret.boolean_v);
+	cargs[1].int32_v = 42;
+	TEST_ASSERT_EQUAL_INT (AZ_OK, az_function_invoke (contains_fn, contains_inst, 2, cargs, cdata, &ret_impl, &ret, sizeof (ret), NULL));
+	TEST_ASSERT_FALSE (ret.boolean_v);
+	/* Strict call boundary: a non-convertible argument type does not match
+	 * (numeric widening follows the standard call conversion policy) */
+	uint32_t wrong_sig = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 3, (const uint32_t[]) { AZ_TYPE_BOOLEAN, atype, AZ_TYPE_STRING });
+	AZValue wrong_val;
+	AZFunctionInstance *wrong_inst = NULL;
+	TEST_ASSERT_NULL (fetch_method (&wrong_inst, &wrong_val, alist_si, "contains", wrong_sig));
 	az_array_list_unref (alist);
 }
 

@@ -11,7 +11,10 @@
 #include <az/interface.h>
 #include <az/base.h>
 #include <az/extend.h>
+#include <az/field.h>
+#include <az/instance.h>
 #include <az/signature.h>
+#include <az/value.h>
 
 #include "list.h"
 
@@ -43,8 +46,76 @@ static const AZClassGenerics list_generics = {
 
 enum {
 	PROP_LENGTH,
+	PROP_INSERT,
+	PROP_SET,
+	PROP_GET,
+	PROP_REMOVE,
 	LIST_NUM_PROPERTIES
 };
+
+/* Methods of the list<E> capability: the receiver is the ordinary first
+ * argument (the source syntax hides it) and the handlers dispatch through the
+ * list frontends, so every list implementation inherits them. The receiver is
+ * resolved to the AZList view; index bounds are enforced here (the virtuals
+ * take them as preconditions). */
+static int
+list_insert_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 3 || !args[0].impl || !args[2].impl) return AZ_INVALID_VALUE;
+	void *list_inst;
+	const AZListImplementation *list_impl = (const AZListImplementation *) az_instance_get_interface (args[0].impl, args[0].block, AZ_TYPE_LIST, &list_inst);
+	if (!list_impl) return AZ_INVALID_TYPE;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos > az_collection_get_size ((const AZCollectionImplementation *) list_impl, list_inst)) return AZ_OUT_OF_BOUNDS;
+	return az_list_insert_element (list_impl, list_inst, (unsigned int) pos, args[2].impl, az_value_store_instance_at (args, 2, data));
+}
+
+static int
+list_set_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 3 || !args[0].impl || !args[2].impl) return AZ_INVALID_VALUE;
+	void *list_inst;
+	const AZListImplementation *list_impl = (const AZListImplementation *) az_instance_get_interface (args[0].impl, args[0].block, AZ_TYPE_LIST, &list_inst);
+	if (!list_impl) return AZ_INVALID_TYPE;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos >= az_collection_get_size ((const AZCollectionImplementation *) list_impl, list_inst)) return AZ_OUT_OF_BOUNDS;
+	return az_list_set_element (list_impl, list_inst, (unsigned int) pos, args[2].impl, az_value_store_instance_at (args, 2, data));
+}
+
+static int
+list_get_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 2 || !args[0].impl) return AZ_INVALID_VALUE;
+	void *list_inst;
+	const AZListImplementation *list_impl = (const AZListImplementation *) az_instance_get_interface (args[0].impl, args[0].block, AZ_TYPE_LIST, &list_inst);
+	if (!list_impl) return AZ_INVALID_TYPE;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos >= az_collection_get_size ((const AZCollectionImplementation *) list_impl, list_inst)) return AZ_OUT_OF_BOUNDS;
+	AZValue val;
+	const AZImplementation *el_impl = az_list_get_element (list_impl, list_inst, (unsigned int) pos, &val, sizeof (val));
+	if (!el_impl) return AZ_NULL_VALUE;
+	return az_value_set (el_impl, ret_impl, ret_val, ret_size, &val);
+}
+
+static int
+list_remove_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 2 || !args[0].impl) return AZ_INVALID_VALUE;
+	void *list_inst;
+	const AZListImplementation *list_impl = (const AZListImplementation *) az_instance_get_interface (args[0].impl, args[0].block, AZ_TYPE_LIST, &list_inst);
+	if (!list_impl) return AZ_INVALID_TYPE;
+	int64_t pos = args[1].int64_v;
+	if (pos < 0) return AZ_INVALID_VALUE;
+	if ((uint64_t) pos >= az_collection_get_size ((const AZCollectionImplementation *) list_impl, list_inst)) return AZ_OUT_OF_BOUNDS;
+	return az_list_remove_element (list_impl, list_inst, (unsigned int) pos);
+}
 
 unsigned int
 az_list_get_type (void)
@@ -70,6 +141,16 @@ list_class_init (AZListClass *klass)
 {
 	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&list_generics);
 	az_class_define_property ((AZClass*) klass, PROP_LENGTH, (const unsigned char *) "length", AZ_TYPE_UINT32, 0, AZ_FIELD_INSTANCE, AZ_FIELD_READ_METHOD, 0, 0, NULL, NULL);
+	/* Instance methods as function properties: 'this' is the ordinary first
+	 * parameter of the slot signature (the source syntax hides it) */
+	const AZFunctionSignature *insert_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 2, (const unsigned int[]) { AZ_TYPE_INT64, AZ_TYPE_VAR (0) });
+	az_class_define_method ((AZClass *) klass, PROP_INSERT, (const unsigned char *) "insert", insert_sig, list_insert_method);
+	const AZFunctionSignature *set_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 2, (const unsigned int[]) { AZ_TYPE_INT64, AZ_TYPE_VAR (0) });
+	az_class_define_method ((AZClass *) klass, PROP_SET, (const unsigned char *) "set", set_sig, list_set_method);
+	const AZFunctionSignature *get_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_VAR (0), 1, (const unsigned int[]) { AZ_TYPE_INT64 });
+	az_class_define_method ((AZClass *) klass, PROP_GET, (const unsigned char *) "get", get_sig, list_get_method);
+	const AZFunctionSignature *remove_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 1, (const unsigned int[]) { AZ_TYPE_INT64 });
+	az_class_define_method ((AZClass *) klass, PROP_REMOVE, (const unsigned char *) "remove", remove_sig, list_remove_method);
 	klass->collection_class.iface_class.klass.get_property = list_get_property;
 }
 

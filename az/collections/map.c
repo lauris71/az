@@ -11,8 +11,10 @@
 #include <az/field.h>
 #include <az/interface.h>
 #include <az/extend.h>
+#include <az/instance.h>
 #include <az/packed-value.h>
 #include <az/signature.h>
+#include <az/value.h>
 
 #include "map.h"
 
@@ -43,6 +45,13 @@ static const AZClassGenerics map_generics = {
 	.get_signature = map_get_signature,
 };
 
+enum {
+	PROP_GET,
+	PROP_SET,
+	PROP_REMOVE,
+	MAP_NUM_PROPERTIES
+};
+
 unsigned int
 az_map_get_type (void)
 {
@@ -52,7 +61,7 @@ az_map_get_type (void)
 	if (!map_type) {
 		map_class = (AZMapClass *) az_register_interface_type (&map_type, (const unsigned char *) "AZMap", AZ_TYPE_COLLECTION,
 			sizeof(AZMapClass), sizeof(AZMapImplementation), 0, AZ_FLAG_ABSTRACT | AZ_FLAG_ZERO_MEMORY,
-			0, 0,
+			0, MAP_NUM_PROPERTIES,
 			(void (*) (AZClass *)) map_class_init,
 			(void (*) (AZImplementation *)) map_implementation_init,
 			NULL, NULL);
@@ -62,10 +71,58 @@ az_map_get_type (void)
 	return t;
 }
 
+/* Methods of the map<K,V> capability: the receiver is the ordinary first
+ * argument (the source syntax hides it) and the handlers dispatch through the
+ * map frontends, so every map implementation inherits them. The receiver is
+ * resolved to the AZMap view. */
+static int
+map_get_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 2 || !args[0].impl || !args[1].impl) return AZ_INVALID_VALUE;
+	void *map_inst;
+	const AZMapImplementation *map_impl = (const AZMapImplementation *) az_instance_get_interface (args[0].impl, args[0].block, AZ_TYPE_MAP, &map_inst);
+	if (!map_impl) return AZ_INVALID_TYPE;
+	AZValue val;
+	const AZImplementation *val_impl = az_map_lookup (map_impl, map_inst, args[1].impl, az_value_store_instance_at (args, 1, data), &val, sizeof (val));
+	if (!val_impl) return AZ_NOT_FOUND;
+	return az_value_set (val_impl, ret_impl, ret_val, ret_size, &val);
+}
+
+static int
+map_set_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 3 || !args[0].impl || !args[1].impl || !args[2].impl) return AZ_INVALID_VALUE;
+	void *map_inst;
+	const AZMapImplementation *map_impl = (const AZMapImplementation *) az_instance_get_interface (args[0].impl, args[0].block, AZ_TYPE_MAP, &map_inst);
+	if (!map_impl) return AZ_INVALID_TYPE;
+	return az_map_set (map_impl, map_inst, args[1].impl, az_value_store_instance_at (args, 1, data), args[2].impl, az_value_store_instance_at (args, 2, data));
+}
+
+static int
+map_remove_method (unsigned int n_args, AZStoreElement *args, AZValue *data,
+	const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx)
+{
+	if (n_args != 2 || !args[0].impl || !args[1].impl) return AZ_INVALID_VALUE;
+	void *map_inst;
+	const AZMapImplementation *map_impl = (const AZMapImplementation *) az_instance_get_interface (args[0].impl, args[0].block, AZ_TYPE_MAP, &map_inst);
+	if (!map_impl) return AZ_INVALID_TYPE;
+	return az_map_remove (map_impl, map_inst, args[1].impl, az_value_store_instance_at (args, 1, data));
+}
+
 static void
 map_class_init(AZMapClass *klass)
 {
 	((AZClass *) klass)->generic_idx = (uint16_t) az_register_generics (&map_generics);
+	/* Instance methods as function properties: 'this' is the ordinary first
+	 * parameter of the slot signature (the source syntax hides it) */
+	const AZFunctionSignature *get_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_VAR (1), 1, (const unsigned int[]) { AZ_TYPE_VAR (0) });
+	az_class_define_method ((AZClass *) klass, PROP_GET, (const unsigned char *) "get", get_sig, map_get_method);
+	const AZFunctionSignature *set_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 2, (const unsigned int[]) { AZ_TYPE_VAR (0), AZ_TYPE_VAR (1) });
+	az_class_define_method ((AZClass *) klass, PROP_SET, (const unsigned char *) "set", set_sig, map_set_method);
+	const AZFunctionSignature *remove_sig = az_function_signature_new_with_this (0, AZ_CLASS_TYPE ((AZClass *) klass), AZ_TYPE_NONE, 1, (const unsigned int[]) { AZ_TYPE_VAR (0) });
+	az_class_define_method ((AZClass *) klass, PROP_REMOVE, (const unsigned char *) "remove", remove_sig, map_remove_method);
 }
 
 /* The instantiation map<K,V> interned from the view's key and value types */

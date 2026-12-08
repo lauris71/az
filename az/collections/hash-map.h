@@ -101,6 +101,13 @@ unsigned int az_hash_map_get_type (void);
 AZHashMap *az_hash_map_new(AZHashMapHashFunc hash, AZHashMapEqualFunc equal, unsigned int key_type, unsigned int val_type, unsigned int root_size, uint64_t seed, unsigned int key_size, unsigned int val_size);
 
 /**
+ * @brief The default hash seed for constructed instances
+ *
+ * Placeholder - an az-wide random source will feed this later.
+ */
+uint64_t az_hash_map_get_seed (void);
+
+/**
  * @brief Drop a reference (destroys the map when the last reference goes)
  */
 void az_hash_map_unref(AZHashMap *hmap);
