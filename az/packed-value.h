@@ -7,12 +7,10 @@
 * Copyright (C) Lauris Kaplinski 2016-2019
 */
 
-typedef struct _AZPackedValue AZPackedValue;
+#include <az/az.h>
 
-#include <stdio.h>
 
 #include <az/types.h>
-#include <az/convert.h>
 #include <az/value.h>
 
 #ifdef __cplusplus

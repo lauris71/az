@@ -7,6 +7,8 @@
 * Copyright (C) Lauris Kaplinski 2019
 */
 
+#include <az/az.h>
+
 /**
  * @brief Weak reference to an active object
  * 
@@ -18,9 +20,7 @@
 
 #define AZ_TYPE_WEAK_REFERENCE az_weak_reference_get_type ()
 
-typedef struct _AZWeakReference AZWeakReference;
 
-#include <az/classes/active-object.h>
 
 #ifdef __cplusplus
 extern "C" {

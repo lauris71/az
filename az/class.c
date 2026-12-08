@@ -513,16 +513,16 @@ query_type_of (unsigned int type, const AZImplementation *impl, void *inst)
  * so recursion into interfaces and parents does not re-enter delegation.
  * The walk is the raw class chain and def_type is a plain class typecode. */
 static int
-az_lookup_property_default (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+az_lookup_property_default (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, AZPropertyDef *def)
 {
 	const AZClass *klass = az_type_get_head_class (type);
 	if (!klass) return AZ_NO_SUCH_PROPERTY;
 	for (uint16_t i = 0; i < klass->n_props_self; i++) {
 		if (az_string_equals(key, klass->props_self[i].key)) {
 			/* The defining class as parameterized by the query */
-			*def_type = type;
-			if (sub_impl) *sub_impl = impl;
-			if (sub_inst) *sub_inst = inst;
+			def->def_type = type;
+			def->sub_impl = impl;
+			def->sub_inst = inst;
 			return i;
 		}
 	}
@@ -530,7 +530,7 @@ az_lookup_property_default (unsigned int type, const AZImplementation *impl, voi
 	/* NB! Superclass properties come before interface ones, otherwise 'class' and 'type' pick up the first superclass */
 	unsigned int parent_type = az_type_get_parent_type (type);
 	if (parent_type) {
-		int result = az_lookup_property_default (parent_type, impl, inst, key, def_type, sub_impl, sub_inst);
+		int result = az_lookup_property_default (parent_type, impl, inst, key, def);
 		if (result >= 0) return result;
 	}
 	/* interfaces: the parameterized views of the query */
@@ -543,18 +543,18 @@ az_lookup_property_default (unsigned int type, const AZImplementation *impl, voi
 		AZImplementation *if_impl = (impl) ? (AZImplementation *) ((char *) impl + ifentry->impl_offset) : NULL;
 		void *if_inst = (inst) ? (void *) ((char *) inst + ifentry->inst_offset) : NULL;
 		/* Check properties of this interface */
-		int result = az_lookup_property_default (if_type, if_impl, if_inst, key, def_type, sub_impl, sub_inst);
+		int result = az_lookup_property_default (if_type, if_impl, if_inst, key, def);
 		if (result >= 0) return result;
 	}
 	return AZ_NO_SUCH_PROPERTY;
 }
 
 int
-az_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+az_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, AZPropertyDef *def)
 {
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (key != NULL, AZ_NULL_VALUE);
-	arikkei_return_val_if_fail (def_type != NULL, AZ_NULL_VALUE);
+	arikkei_return_val_if_fail (def != NULL, AZ_NULL_VALUE);
 	type = query_type_of (type, impl, inst);
 	arikkei_return_val_if_fail (type != 0, AZ_NULL_VALUE);
 	const AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
@@ -562,17 +562,17 @@ az_lookup_property (unsigned int type, const AZImplementation *impl, void *inst,
 	if (klass->delegate_idx) {
 		const AZClassDelegate *delegate = az_delegates[klass->delegate_idx];
 		if (delegate->lookup_property) {
-			int result = delegate->lookup_property (type, impl, inst, key, def_type, sub_impl, sub_inst);
+			int result = delegate->lookup_property (type, impl, inst, key, def);
 			if (result >= 0) return result;
 		}
 	}
-	return az_lookup_property_default (type, impl, inst, key, def_type, sub_impl, sub_inst);
+	return az_lookup_property_default (type, impl, inst, key, def);
 }
 
 #define noVERBOSE
 
 static int
-az_lookup_function_default (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, const AZFunctionSignature *sig, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+az_lookup_function_default (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, const AZFunctionSignature *sig, AZPropertyDef *def)
 {
 	int result;
 	const AZClass *klass = az_type_get_head_class (type);
@@ -616,9 +616,9 @@ az_lookup_function_default (unsigned int type, const AZImplementation *impl, voi
 #ifdef VERBOSE
 			fprintf(stderr, " OK\n");
 #endif
-			*def_type = type;
-			if (sub_impl) *sub_impl = impl;
-			if (sub_inst) *sub_inst = inst;
+			def->def_type = type;
+			def->sub_impl = impl;
+			def->sub_inst = inst;
 			return i;
 		}
 	}
@@ -628,7 +628,7 @@ az_lookup_function_default (unsigned int type, const AZImplementation *impl, voi
 	/* Superclass: the mapped parent of the query */
 	unsigned int parent_type = az_type_get_parent_type (type);
 	if (parent_type) {
-		result = az_lookup_function_default (parent_type, impl, inst, key, sig, def_type, sub_impl, sub_inst);
+		result = az_lookup_function_default (parent_type, impl, inst, key, sig, def);
 		if (result >= 0) return result;
 	}
 	/* interfaces: the parameterized views of the query */
@@ -641,18 +641,18 @@ az_lookup_function_default (unsigned int type, const AZImplementation *impl, voi
 		AZImplementation *if_impl = (impl) ? (AZImplementation *) ((char *) impl + ifentry->impl_offset) : NULL;
 		void *if_inst = (inst) ? (void *) ((char *) inst + ifentry->inst_offset) : NULL;
 		/* Check properties of this interface */
-		result = az_lookup_function_default (if_type, if_impl, if_inst, key, sig, def_type, sub_impl, sub_inst);
+		result = az_lookup_function_default (if_type, if_impl, if_inst, key, sig, def);
 		if (result >= 0) return result;
 	}
 	return AZ_NO_SUCH_PROPERTY;
 }
 
 int
-az_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+az_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, AZPropertyDef *def)
 {
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (key != NULL, AZ_NULL_VALUE);
-	arikkei_return_val_if_fail (def_type != NULL, AZ_NULL_VALUE);
+	arikkei_return_val_if_fail (def != NULL, AZ_NULL_VALUE);
 	const AZFunctionSignature *sig = az_signature_from_type (sig_type);
 	arikkei_return_val_if_fail (sig != NULL, AZ_NULL_VALUE);
 	type = query_type_of (type, impl, inst);
@@ -662,11 +662,11 @@ az_lookup_function (unsigned int type, const AZImplementation *impl, void *inst,
 	if (klass->delegate_idx) {
 		const AZClassDelegate *delegate = az_delegates[klass->delegate_idx];
 		if (delegate->lookup_function) {
-			int result = delegate->lookup_function (type, impl, inst, key, sig_type, def_type, sub_impl, sub_inst);
+			int result = delegate->lookup_function (type, impl, inst, key, sig_type, def);
 			if (result >= 0) return result;
 		}
 	}
-	return az_lookup_function_default (type, impl, inst, key, sig, def_type, sub_impl, sub_inst);
+	return az_lookup_function_default (type, impl, inst, key, sig, def);
 }
 
 /* Instance/type enumeration
@@ -682,7 +682,8 @@ az_foreach_property_default (unsigned int type, const AZImplementation *impl, vo
 	const AZClass *klass = az_type_get_head_class (type);
 	if (!klass) return AZ_OK;
 	for (unsigned int i = 0; i < klass->n_props_self; i++) {
-		int result = cb (type, i, impl, inst, data);
+		AZPropertyDef pdef = { type, impl, inst };
+		int result = cb (&pdef, i, data);
 		if (result) return result;
 	}
 	unsigned int parent_type = az_type_get_parent_type (type);

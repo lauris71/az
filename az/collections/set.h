@@ -7,11 +7,10 @@
 * Copyright (C) Lauris Kaplinski 2026
 */
 
+#include <az/az.h>
+
 #define AZ_TYPE_SET (az_set_get_type ())
 
-typedef struct _AZSet AZSet;
-typedef struct _AZSetImplementation AZSetImplementation;
-typedef struct _AZSetClass AZSetClass;
 
 #include <az/collections/collection.h>
 

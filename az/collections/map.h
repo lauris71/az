@@ -7,11 +7,11 @@
 * Copyright (C) Lauris Kaplinski 2016-2021
 */
 
+#include <az/az.h>
+
 #define AZ_TYPE_MAP (az_map_get_type ())
 
 typedef struct _AZMap AZMap; 
-typedef struct _AZMapImplementation AZMapImplementation;
-typedef struct _AZMapClass AZMapClass;
 
 #include <az/collections/set.h>
 

@@ -7,9 +7,6 @@
 * Copyright (C) Lauris Kaplinski 2016-2025
 */
 
-typedef struct _AZFieldFunction AZFieldFUnction;
-typedef struct _AZStoreElement AZStoreElement;
-
 #include <az/packed-value.h>
 
 #ifdef __cplusplus

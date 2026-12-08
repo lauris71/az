@@ -21,6 +21,7 @@
 #include <az/reference-of.h>
 
 #include <az/value.h>
+#include <az/convert.h>
 
 _Static_assert (sizeof(AZValue) == 16, "AZValue size is not 16");
 

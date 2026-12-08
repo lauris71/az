@@ -9,6 +9,7 @@
  */
 
  #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -506,13 +507,11 @@ az_get_property_by_key (unsigned int type, const AZImplementation *impl, void *i
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (key != NULL, AZ_NULL_VALUE);
 	AZString *str = az_string_new(key);
-	unsigned int def_type;
-	const AZImplementation *sub_impl;
-	void *sub_inst;
-	int idx = az_lookup_property (type, impl, inst, str, &def_type, &sub_impl, &sub_inst);
+	AZPropertyDef def;
+	int idx = az_lookup_property (type, impl, inst, str, &def);
 	az_string_unref(str);
 	if (idx < 0) return idx;
-	return az_get_property_by_id (type, def_type, sub_impl, sub_inst, idx, dst_impl, dst_val, dst_size);
+	return az_get_property_by_id (type, &def, idx, dst_impl, dst_val, dst_size);
 }
 
 int
@@ -521,10 +520,8 @@ az_get_function_by_key (unsigned int type, const AZImplementation *impl, void *i
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (key != NULL, AZ_NULL_VALUE);
 	AZString *str = az_string_new(key);
-	unsigned int def_type;
-	const AZImplementation *def_impl;
-	void *def_inst;
-	int idx = az_lookup_function (type, impl, inst, str, sig_type, &def_type, &def_impl, &def_inst);
+	AZPropertyDef def;
+	int idx = az_lookup_function (type, impl, inst, str, sig_type, &def);
 	az_string_unref(str);
 	if (idx < 0) return idx;
 	/* The property fetch presents function values as callables (hidden-receiver
@@ -535,7 +532,7 @@ az_get_function_by_key (unsigned int type, const AZImplementation *impl, void *i
 		query = az_instance_get_signature (impl, inst);
 		if (!query) query = AZ_IMPL_TYPE (impl);
 	}
-	return az_get_property_by_id (query, def_type, def_impl, def_inst, idx, dst_impl, dst_val, dst_size);
+	return az_get_property_by_id (query, &def, idx, dst_impl, dst_val, dst_size);
 }
 
 int
@@ -544,13 +541,11 @@ az_set_property_by_key (unsigned int type, const AZImplementation *impl, void *i
 	arikkei_return_val_if_fail (impl != NULL, AZ_NULL_VALUE);
 	arikkei_return_val_if_fail (key != NULL, AZ_NULL_VALUE);
 	AZString *str = az_string_new(key);
-	unsigned int def_type;
-	const AZImplementation *sub_impl;
-	void *sub_inst;
-	int idx = az_lookup_property (type, impl, inst, str, &def_type, &sub_impl, &sub_inst);
+	AZPropertyDef def;
+	int idx = az_lookup_property (type, impl, inst, str, &def);
 	az_string_unref(str);
 	if (idx < 0) return idx;
-	return az_set_property_by_id (def_type, sub_impl, sub_inst, idx, prop_impl, prop_inst);
+	return az_set_property_by_id (&def, idx, prop_impl, prop_inst);
 }
 
 /*
@@ -611,22 +606,24 @@ az_field_masked_write (const AZField *prop, AZValue *dst, uint64_t v)
 }
 
 int
-az_set_property_by_id (unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int idx, const AZImplementation *prop_impl, void *prop_inst)
+az_set_property_by_id (const AZPropertyDef *def, unsigned int id, const AZImplementation *prop_impl, void *prop_inst)
 {
-	arikkei_return_val_if_fail(def_type != 0, AZ_NULL_VALUE);
-	const AZClass *def_klass = az_type_get_head_class (def_type);
+	arikkei_return_val_if_fail(def != NULL && def->def_type != 0, AZ_NULL_VALUE);
+	const AZClass *def_klass = az_type_get_head_class (def->def_type);
 	arikkei_return_val_if_fail(def_klass != NULL, AZ_NULL_VALUE);
-	arikkei_return_val_if_fail(impl != NULL, AZ_NULL_VALUE);
+	arikkei_return_val_if_fail(def->sub_impl != NULL, AZ_NULL_VALUE);
+	const AZImplementation *impl = def->sub_impl;
+	void *inst = def->sub_inst;
 	/* The class is derived from the implementation; only a real interface implementation
 	 * provides implementation storage (see the header documentation) */
 	AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
 	const AZImplementation *impl_anchor = AZ_IMPL_IS_CLASS (impl) ? NULL : impl;
-	const AZField *prop = &def_klass->props_self[idx];
+	const AZField *prop = &def_klass->props_self[id];
 	arikkei_return_val_if_fail(!AZ_FIELD_IS_FINAL(prop), AZ_VALUE_IS_FINAL);
 	arikkei_return_val_if_fail(AZ_FIELD_WRITE(prop) != AZ_FIELD_WRITE_NONE, AZ_VALUE_NOT_WRITABLE);
 	/* The declared type specialized against the query - the store check
 	 * runs against the instantiated type */
-	unsigned int spec_type = az_type_specialize (prop->type, def_type);
+	unsigned int spec_type = az_type_specialize (prop->type, def->def_type);
 
 	if (AZ_TYPE_IS_INTERFACE(spec_type)) {
 		/* A function declaration is matched at its head (the function
@@ -708,26 +705,28 @@ az_set_property_by_id (unsigned int def_type, const AZImplementation *impl, void
 		}
 		return az_packed_value_set (val, prop_impl, prop_inst);
 	} else if (AZ_FIELD_WRITE(prop) == AZ_FIELD_WRITE_METHOD) {
-		return def_klass->set_property (impl, inst, idx, prop_impl, prop_inst);
+		return def_klass->set_property (impl, inst, id, prop_impl, prop_inst);
 	}
 	return AZ_OK;
 }
 
 int
-az_get_property_by_id(unsigned int query_type, unsigned int def_type, const AZImplementation *impl, void *inst, unsigned int idx, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size)
+az_get_property_by_id (unsigned int query_type, const AZPropertyDef *def, unsigned int id, const AZImplementation **prop_impl, AZValue *prop_val, unsigned int val_size)
 {
-	arikkei_return_val_if_fail(def_type != 0, AZ_NULL_VALUE);
-	const AZClass *def_klass = az_type_get_head_class (def_type);
+	arikkei_return_val_if_fail(def != NULL && def->def_type != 0, AZ_NULL_VALUE);
+	const AZClass *def_klass = az_type_get_head_class (def->def_type);
 	arikkei_return_val_if_fail(def_klass != NULL, AZ_NULL_VALUE);
-	arikkei_return_val_if_fail(impl != NULL, AZ_NULL_VALUE);
+	arikkei_return_val_if_fail(def->sub_impl != NULL, AZ_NULL_VALUE);
+	const AZImplementation *impl = def->sub_impl;
+	void *inst = def->sub_inst;
 	/* The class is derived from the implementation; only a real interface implementation
 	 * provides implementation storage (see the header documentation) */
 	AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
 	const AZImplementation *impl_anchor = AZ_IMPL_IS_CLASS (impl) ? NULL : impl;
 	arikkei_return_val_if_fail(prop_impl != NULL, AZ_NULL_DESTINATION);
 	arikkei_return_val_if_fail(prop_val != NULL, AZ_NULL_DESTINATION);
-	arikkei_return_val_if_fail(idx < def_klass->n_props_self, AZ_NO_SUCH_PROPERTY);
-	const AZField *prop = &def_klass->props_self[idx];
+	arikkei_return_val_if_fail(id < def_klass->n_props_self, AZ_NO_SUCH_PROPERTY);
+	const AZField *prop = &def_klass->props_self[id];
 	arikkei_return_val_if_fail(AZ_FIELD_READ(prop) != AZ_FIELD_READ_NONE, AZ_VALUE_NOT_READABLE);
 
 	switch(AZ_FIELD_READ(prop)) {
@@ -827,7 +826,7 @@ az_get_property_by_id(unsigned int query_type, unsigned int def_type, const AZIm
 				 * invoke. The hidden receiver is the query typecode (the
 				 * defining type parameterizes the presented signature). */
 				if (val_size < sizeof (AZSpecializedMethod)) return AZ_INSUFFICIENT_SPACE;
-				az_specialized_method_setup ((AZSpecializedMethod *) prop_val, prop, def_type, query_type ? query_type : def_type);
+				az_specialized_method_setup ((AZSpecializedMethod *) prop_val, prop, def->def_type, query_type ? query_type : def->def_type);
 				*prop_impl = AZ_IMPL_FROM_TYPE (az_specialized_method_get_type ());
 				return AZ_OK;
 			}
@@ -837,13 +836,13 @@ az_get_property_by_id(unsigned int query_type, unsigned int def_type, const AZIm
 			 * value keeps the template; all function-family values carry
 			 * the signature as their first member) */
 			if (AZ_FIELD_IS_FUNCTION (prop) && az_type_is_generic (prop->type)) {
-				unsigned int spec_type = az_type_specialize (prop->type, def_type);
+				unsigned int spec_type = az_type_specialize (prop->type, def->def_type);
 				((AZFunctionValue *) prop_val)->signature = az_signature_from_type (spec_type);
 			}
 			return AZ_OK;
 		}
 		case AZ_FIELD_READ_METHOD:
-			*prop_impl = def_klass->get_property (impl, inst, idx, prop_val, val_size);
+			*prop_impl = def_klass->get_property (impl, inst, id, prop_val, val_size);
 			return (*prop_impl) ? AZ_OK : AZ_INTERNAL_INCONSISTENCY;
 		default:
 			/* Not readable, should be handled before */

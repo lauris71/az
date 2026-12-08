@@ -7,8 +7,9 @@
 * Copyright (C) Lauris Kaplinski 2017
 */
 
-typedef struct _AZReferenceOf AZReferenceOf;
-typedef struct _AZReferenceOfClass AZReferenceOfClass;
+#include <az/az.h>
+#include <az/types.h>
+
 
 #define AZ_TYPE_ABSTRACT_REFERENCE_OF az_abstract_reference_of_get_type ()
 #define AZ_TYPE_REFERENCE_OF(t) az_reference_of_get_type (t)

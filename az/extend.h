@@ -11,6 +11,7 @@
 
 #include <az/class.h>
 #include <az/field.h>
+#include <az/generics.h>
 #include <az/properties.h>
 #include <az/value-store.h>
 
@@ -146,12 +147,10 @@ unsigned int az_register_allocator (const AZInstanceAllocator *allocator);
  * lock) and are immutable afterwards; the table entry is written before the
  * class is published, so lock-free class readers see a valid entry.
  */
-typedef struct _AZClassDelegate AZClassDelegate;
-
 struct _AZClassDelegate {
 	const AZImplementation *(*get_interface) (const AZClass *klass, const AZImplementation *impl, void *inst, unsigned int if_type, void **if_inst);
-	int (*lookup_property) (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst);
-	int (*lookup_function) (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst);
+	int (*lookup_property) (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, AZPropertyDef *def);
+	int (*lookup_function) (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, AZPropertyDef *def);
 	int (*foreach_property) (unsigned int type, const AZImplementation *impl, void *inst, AZPropertyForeachFunc cb, void *data);
 	int (*foreach_interface) (unsigned int type, const AZImplementation *impl, void *inst, AZInterfaceForeachFunc cb, void *data);
 };
@@ -165,32 +164,6 @@ extern const AZClassDelegate *az_delegates[AZ_MAX_CLASS_DELEGATES];
  * @return the delegate index for AZClass::delegate_idx (>= 1; slot 0 is reserved)
  */
 unsigned int az_register_delegate (const AZClassDelegate *delegate);
-
-/*
- * Class generics
- *
- * Side table for generic manipulation data (AZClassGenerics); the class carries
- * only the index. Slot 0 is reserved (no generics).
- */
-#define AZ_MAX_CLASS_GENERICS 65536
-extern const AZClassGenerics *az_generics[AZ_MAX_CLASS_GENERICS];
-/**
- * @brief Register class generics
- *
- * @param generics the generics (has to stay valid for the program lifetime)
- * @return the generics index for AZClass::generic_idx (>= 1; slot 0 is reserved)
- */
-unsigned int az_register_generics (const AZClassGenerics *generics);
-/**
- * @brief Get the generic manipulation data of a class
- *
- * @return the generics, or NULL when the class has none
- */
-static inline const AZClassGenerics *
-az_class_generics (const AZClass *klass)
-{
-	return klass->generic_idx ? az_generics[klass->generic_idx] : NULL;
-}
 
 /* To be called from class constructors */
 void az_class_declare_interface (AZClass *klass, unsigned int idx, unsigned int type, unsigned int impl_offset, unsigned int inst_offset);

@@ -7,11 +7,10 @@
 * Copyright (C) Lauris Kaplinski 2016
 */
 
+#include <az/az.h>
+
 #define AZ_TYPE_COLLECTION (az_collection_get_type ())
 
-typedef struct _AZCollection AZCollection;
-typedef struct _AZCollectionImplementation AZCollectionImplementation;
-typedef struct _AZCollectionClass AZCollectionClass;
 
 #include <az/interface.h>
 

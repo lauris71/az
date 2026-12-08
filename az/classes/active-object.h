@@ -7,11 +7,12 @@
 * Copyright (C) Lauris Kaplinski 2016
 */
 
+#include <az/az.h>
+
 #define AZ_TYPE_ACTIVE_OBJECT az_active_object_get_type ()
 #define AZ_ACTIVE_OBJECT(o) (AZ_CHECK_INSTANCE_CAST ((o), AZ_TYPE_ACTIVE_OBJECT, AZActiveObject))
 #define AZ_IS_ACTIVE_OBJECT(o) (AZ_CHECK_INSTANCE_TYPE ((o), AZ_TYPE_ACTIVE_OBJECT))
 
-typedef struct _AZActiveObject AZActiveObject;
 typedef struct _AZActiveObjectClass AZActiveObjectClass;
 
 #include <az/classes/attrib-dict.h>

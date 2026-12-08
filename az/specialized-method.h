@@ -7,6 +7,8 @@
 * Copyright (C) Lauris Kaplinski 2026
 */
 
+#include <az/az.h>
+
 #include <stdint.h>
 
 #include <az/function.h>
@@ -28,8 +30,6 @@ extern "C" {
  * allocated and immutable).
  */
 
-typedef struct _AZSpecializedMethod AZSpecializedMethod;
-typedef struct _AZSpecializedMethodClass AZSpecializedMethodClass;
 
 struct _AZSpecializedMethod {
 	/* The target slot (statically allocated, permanent) */

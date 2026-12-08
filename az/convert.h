@@ -11,73 +11,11 @@
 
 #include <az/az.h>
 
+/* AZConversionType and AZConversionResult live in az/az.h (shared vocabulary) */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- * @brief Conversion types
- * 
- * A conversion type is a (directed) relation between two types and has the following possible values:
- * 
- */
-typedef enum AZConversionType {
-    /**
-     * @brief Value-preserving conversion is possible regardless of the actual value
-     * 
-     * Everything can be converted to itself, it's supertype and to an interface implemented by it.
-     * Integers of smaller bit width can be automatically converted to larger ones. The larger
-     * one has to fit the full value range of the smaller one.
-     * E.g. int8 -> int16, uint8 -> int16, but NOT int8 -> uint16
-     * Float can be converted to double, complex float or complex double
-     * Double can be converted to complex double
-     * Complex float can be converted to complex double
-     * NONE can be converted to typed null, i.e. block type with null block pointer
-     * Result is always EXACT
-     */
-    AZ_CONVERT_SAME,
-    AZ_CONVERT_AUTO = AZ_CONVERT_SAME,
-    /** 
-     * @brief Value-preserving conversion may be possible depending on actual value
-     * 
-     * All numeric types can be converted to each other given that the actual value is exactly representable by the target type.
-     */
-    AZ_CONVERT_CONDITIONAL,
-    /**
-     * @brief Conversion is possible but the value or type semantics may change
-     * 
-     * All numeric types can be converted to each other, result is either EXACT, ROUNDED or CLAMPED.
-     * Uint64 can be converted to pointer and vice-versa.
-     * Block types can be converted to pointers.
-     */
-    AZ_CONVERT_EXPLICIT,
-    /**
-     * @brief No conversion is possible
-     * 
-     * No conversion is possible between these types.
-     */
-    AZ_CANNOT_CONVERT
-} AZConversionType;
-
-typedef enum AZConversionResult {
-    /**
-     * @brief The conversion preserved the exact value
-     *
-     */
-    AZ_CONVERSION_EXACT,
-    /**
-     * @brief The conversion resulted in rounding of value
-     *
-     */
-    AZ_CONVERSION_ROUNDED,
-    /**
-     * @brief The conversion resulted in clamping of value
-     *
-     */
-    AZ_CONVERSION_CLAMPED
-    /* A conversion that is not possible reports AZ_CONVERSION_FAILED,
-     * which is an AZErrorCode (az/az.h), not a member of this result family */
-} AZConversionResult;
 
 /**
  * @brief Gets the conversion category between two types

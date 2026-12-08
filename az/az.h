@@ -126,6 +126,70 @@ enum AZErrorCode {
  */
 #define AZ_ITERATION_STOP 1
 
+/**
+ * @brief Conversion category between two types
+ *
+ * A conversion type is a (directed) relation between two types and has the following possible values:
+ */
+typedef enum AZConversionType {
+    /**
+     * @brief Value-preserving conversion is possible regardless of the actual value
+     *
+     * Everything can be converted to itself, it's supertype and to an interface implemented by it.
+     * Integers of smaller bit width can be automatically converted to larger ones. The larger
+     * one has to fit the full value range of the smaller one.
+     * E.g. int8 -> int16, uint8 -> int16, but NOT int8 -> uint16
+     * Float can be converted to double, complex float or complex double
+     * Double can be converted to complex double
+     * Complex float can be converted to complex double
+     * NONE can be converted to typed null, i.e. block type with null block pointer
+     * Result is always EXACT
+     */
+    AZ_CONVERT_SAME,
+    AZ_CONVERT_AUTO = AZ_CONVERT_SAME,
+    /**
+     * @brief Value-preserving conversion may be possible depending on actual value
+     *
+     * All numeric types can be converted to each other given that the actual value is exactly representable by the target type.
+     */
+    AZ_CONVERT_CONDITIONAL,
+    /**
+     * @brief Conversion is possible but the value or type semantics may change
+     *
+     * All numeric types can be converted to each other, result is either EXACT, ROUNDED or CLAMPED.
+     * Uint64 can be converted to pointer and vice-versa.
+     * Block types can be converted to pointers.
+     */
+    AZ_CONVERT_EXPLICIT,
+    /**
+     * @brief No conversion is possible
+     *
+     * No conversion is possible between these types.
+     */
+    AZ_CANNOT_CONVERT
+} AZConversionType;
+
+/**
+ * @brief The result quality of a successful conversion
+ *
+ * A conversion that is not possible reports AZ_CONVERSION_FAILED, which is an
+ * AZErrorCode, not a member of this family.
+ */
+typedef enum AZConversionResult {
+    /**
+     * @brief The conversion preserved the exact value
+     */
+    AZ_CONVERSION_EXACT,
+    /**
+     * @brief The conversion resulted in rounding of value
+     */
+    AZ_CONVERSION_ROUNDED,
+    /**
+     * @brief The conversion resulted in clamping of value
+     */
+    AZ_CONVERSION_CLAMPED
+} AZConversionResult;
+
 /** @ingroup types
  * @brief Type flags
  * 
@@ -541,24 +605,69 @@ typedef struct _AZField AZField;
 /* Embeddable type, interface instance does not have members */
 typedef struct _AZInterfaceClass AZInterfaceClass;
 
-/* Predeclarations of base types */
+/* Class machinery */
+typedef struct _AZIFEntry AZIFEntry;
+typedef struct _AZInstanceAllocator AZInstanceAllocator;
+typedef struct _AZClassGenerics AZClassGenerics;
+typedef struct _AZClassDelegate AZClassDelegate;
+typedef struct _AZStoreElement AZStoreElement;
+typedef struct _AZPropertyDef AZPropertyDef;
+
+/* Base types */
 typedef struct _AZReference AZReference;
+typedef struct _AZReferenceClass AZReferenceClass;
 typedef struct _AZString AZString;
+typedef struct _AZStringClass AZStringClass;
 typedef struct _AZBoxedValue AZBoxedValue;
 typedef struct _AZBoxedInterface AZBoxedInterface;
 typedef struct _AZPackedValue AZPackedValue;
 typedef struct _AZObject AZObject;
+typedef struct _AZObjectClass AZObjectClass;
+typedef struct _AZActiveObject AZActiveObject;
+typedef struct _AZWeakReference AZWeakReference;
+typedef struct _AZReferenceOf AZReferenceOf;
+typedef struct _AZReferenceOfClass AZReferenceOfClass;
 
+/* Interface machinery */
+typedef struct _AZInterfaceValue AZInterfaceValue;
+
+/* Function family */
 typedef struct _AZSignature AZSignature;
 typedef struct _AZSignature AZFunctionSignature;
 typedef struct _AZFunctionImplementation AZFunctionImplementation;
 typedef struct _AZFunctionInstance AZFunctionInstance;
+typedef struct _AZFunctionValue AZFunctionValue;
+typedef struct _AZFunctionValueClass AZFunctionValueClass;
+typedef struct _AZFunctionNative AZFunctionNative;
+typedef struct _AZFunctionNativeClass AZFunctionNativeClass;
+typedef struct _AZSpecializedMethod AZSpecializedMethod;
+typedef struct _AZSpecializedMethodClass AZSpecializedMethodClass;
+
+/* Collections */
+typedef struct _AZCollection AZCollection;
+typedef struct _AZCollectionImplementation AZCollectionImplementation;
+typedef struct _AZCollectionClass AZCollectionClass;
+typedef struct _AZList AZList;
+typedef struct _AZListImplementation AZListImplementation;
+typedef struct _AZListClass AZListClass;
+typedef struct _AZMap AZMap;
+typedef struct _AZMapImplementation AZMapImplementation;
+typedef struct _AZMapClass AZMapClass;
+typedef struct _AZSet AZSet;
+typedef struct _AZSetImplementation AZSetImplementation;
+typedef struct _AZSetClass AZSetClass;
+typedef struct _AZArrayList AZArrayList;
+typedef struct _AZArrayListClass AZArrayListClass;
+typedef struct _AZHashMap AZHashMap;
+typedef struct _AZHashMapClass AZHashMapClass;
+typedef struct _AZHashSet AZHashSet;
+typedef struct _AZHashSetClass AZHashSetClass;
 
 /* IO */
 typedef struct _AZOutputStream AZOutputStream;
 typedef struct _AZInputStream AZInputStream;
 
-/* Execution context */
+/* Execution context - higher-level code, the C API reports error codes */
 typedef struct _AZException AZException;
 typedef struct _AZContext AZContext;
 

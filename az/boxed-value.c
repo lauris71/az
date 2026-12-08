@@ -74,19 +74,19 @@ boxed_value_delegate_get_interface (const AZClass *klass, const AZImplementation
 }
 
 static int
-boxed_value_delegate_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+boxed_value_delegate_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, AZPropertyDef *def)
 {
 	if (!inst) return AZ_NULL_VALUE;
 	AZBoxedValue *boxed = (AZBoxedValue *) inst;
-	return az_lookup_property (0, &boxed->klass->impl, &boxed->val, key, def_type, sub_impl, sub_inst);
+	return az_lookup_property (0, &boxed->klass->impl, &boxed->val, key, def);
 }
 
 static int
-boxed_value_delegate_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+boxed_value_delegate_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, AZPropertyDef *def)
 {
 	if (!inst) return AZ_NULL_VALUE;
 	AZBoxedValue *boxed = (AZBoxedValue *) inst;
-	return az_lookup_function (0, &boxed->klass->impl, &boxed->val, key, sig_type, def_type, sub_impl, sub_inst);
+	return az_lookup_function (0, &boxed->klass->impl, &boxed->val, key, sig_type, def);
 }
 
 static int

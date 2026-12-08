@@ -7,14 +7,14 @@
 * Copyright (C) Lauris Kaplinski 2019
 */
 
+#include <az/az.h>
+
 /*
  * Simple value type that calls function by stored pointer
  */
 
 #define AZ_TYPE_FUNCTION_VALUE az_function_value_get_type ()
 
-typedef struct _AZFunctionValueClass AZFunctionValueClass;
-typedef struct _AZFunctionValue AZFunctionValue;
 
 #include <az/function.h>
 

@@ -7,8 +7,8 @@
 * Copyright (C) Lauris Kaplinski 2016
 */
 
-typedef struct _AZInterfaceValue AZInterfaceValue;
-typedef struct _AZInterfaceClass AZInterfaceClass;
+#include <az/az.h>
+
 
 #include <az/class.h>
 

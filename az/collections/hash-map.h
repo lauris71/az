@@ -7,10 +7,12 @@
 * Copyright (C) Lauris Kaplinski 2016-2026
 */
 
+#include <stdint.h>
+
+#include <az/az.h>
+
 #define AZ_TYPE_HASH_MAP (az_hash_map_get_type ())
 
-typedef struct _AZHashMap AZHashMap;
-typedef struct _AZHashMapClass AZHashMapClass;
 typedef struct _AZHashMapEntry AZHashMapEntry;
 typedef uint64_t (*AZHashMapHashFunc) (const AZImplementation *key_impl, const void *key_inst, uint64_t seed);
 typedef unsigned int (*AZHashMapEqualFunc) (const AZImplementation *lhs_impl, const void *lhs_inst, const AZImplementation *rhs_impl, const void *rhs_inst);

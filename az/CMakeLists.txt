@@ -13,6 +13,7 @@ set(AZ_HEADERS
 	function-native.h
 	function-value.h
 	function.h
+	generics.h
 	hash.h
 	instance.h
 	interface.h

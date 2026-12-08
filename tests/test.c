@@ -24,6 +24,7 @@
 #include <az/string.h>
 #include <az/types.h>
 #include <az/value.h>
+#include <az/convert.h>
 #include <az/classes/active-object.h>
 #include <az/classes/object-list.h>
 #include <az/classes/weak-object-list.h>
@@ -1820,7 +1821,7 @@ test_packed_value_conversion()
 typedef struct { unsigned int count; unsigned int stop_at; } IterCtx;
 
 static int
-iter_count_prop (unsigned int def_type, unsigned int prop_idx, const AZImplementation *impl, void *inst, void *data)
+iter_count_prop (const AZPropertyDef *def, unsigned int prop_idx, void *data)
 {
     IterCtx *ctx = (IterCtx *) data;
     ctx->count += 1;
@@ -1829,7 +1830,7 @@ iter_count_prop (unsigned int def_type, unsigned int prop_idx, const AZImplement
 }
 
 static int
-iter_fail_prop (unsigned int def_type, unsigned int prop_idx, const AZImplementation *impl, void *inst, void *data)
+iter_fail_prop (const AZPropertyDef *def, unsigned int prop_idx, void *data)
 {
     ((IterCtx *) data)->count += 1;
     return AZ_NOT_FOUND;
@@ -2194,7 +2195,7 @@ collect_iface_cb (const AZImplementation *iface_impl, void *iface_inst, unsigned
 }
 
 static int
-count_prop_cb (unsigned int def_type, unsigned int prop_idx, const AZImplementation *impl, void *inst, void *data)
+count_prop_cb (const AZPropertyDef *def, unsigned int prop_idx, void *data)
 {
     unsigned int *count = (unsigned int *) data;
     *count += 1;

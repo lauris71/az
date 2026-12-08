@@ -7,7 +7,8 @@
 * Copyright (C) Lauris Kaplinski 2016-2025
 */
 
-typedef struct _AZObjectClass AZObjectClass;
+#include <az/az.h>
+
 
 #define AZ_OBJECT(o) (AZ_CHECK_INSTANCE_CAST ((o), AZ_TYPE_OBJECT, AZObject))
 #define AZ_IS_OBJECT(o) (AZ_CHECK_INSTANCE_TYPE ((o), AZ_TYPE_OBJECT))

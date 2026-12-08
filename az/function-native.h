@@ -7,14 +7,14 @@
 * Copyright (C) Lauris Kaplinski 2026
 */
 
+#include <az/az.h>
+
 /*
  * Simple value type that calls a native C function by pointer
  */
 
 #define AZ_TYPE_FUNCTION_NATIVE az_function_native_get_type ()
 
-typedef struct _AZFunctionNativeClass AZFunctionNativeClass;
-typedef struct _AZFunctionNative AZFunctionNative;
 
 #include <az/function.h>
 

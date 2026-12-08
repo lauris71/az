@@ -8,7 +8,6 @@
 */
 
 #include <az/types.h>
-#include <az/convert.h>
 
 #ifdef __cplusplus
 extern "C" {

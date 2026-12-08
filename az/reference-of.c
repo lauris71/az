@@ -151,21 +151,21 @@ reference_of_delegate_get_interface (const AZClass *klass, const AZImplementatio
 }
 
 static int
-reference_of_delegate_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+reference_of_delegate_lookup_property (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, AZPropertyDef *def)
 {
 	const AZReferenceOfClass *ref_class = (const AZReferenceOfClass *) AZ_CLASS_FROM_IMPL (impl);
 	AZClass *inst_class = AZ_CLASS_FROM_TYPE (ref_class->instance_type);
 	void *content_inst = (inst) ? az_reference_of_get_instance ((AZReferenceOfClass *) ref_class, (AZReferenceOf *) inst) : NULL;
-	return az_lookup_property (0, &inst_class->impl, content_inst, key, def_type, sub_impl, sub_inst);
+	return az_lookup_property (0, &inst_class->impl, content_inst, key, def);
 }
 
 static int
-reference_of_delegate_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, unsigned int *def_type, const AZImplementation **sub_impl, void **sub_inst)
+reference_of_delegate_lookup_function (unsigned int type, const AZImplementation *impl, void *inst, const AZString *key, unsigned int sig_type, AZPropertyDef *def)
 {
 	const AZReferenceOfClass *ref_class = (const AZReferenceOfClass *) AZ_CLASS_FROM_IMPL (impl);
 	AZClass *inst_class = AZ_CLASS_FROM_TYPE (ref_class->instance_type);
 	void *content_inst = (inst) ? az_reference_of_get_instance ((AZReferenceOfClass *) ref_class, (AZReferenceOf *) inst) : NULL;
-	return az_lookup_function (0, &inst_class->impl, content_inst, key, sig_type, def_type, sub_impl, sub_inst);
+	return az_lookup_function (0, &inst_class->impl, content_inst, key, sig_type, def);
 }
 
 static int

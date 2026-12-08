@@ -161,6 +161,11 @@ unsigned int az_type_get_companion (unsigned int type);
  * snapshot. A stale negative (NULL / descriptor) falls to the locked slow path
  * (az_type_get_class), which re-reads the authoritative table.
  */
+/*
+ * Type table layout - exposed only for the inline accessors
+ * (az_class_from_type fast path, especially in AZ_GLOBALS_SINGLE_THREAD
+ * builds); direct use is a library internal.
+ */
 typedef struct _AZTypeTableEntry AZTypeTableEntry;
 typedef struct _AZTypeTable AZTypeTable;
 

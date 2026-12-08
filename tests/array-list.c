@@ -156,15 +156,13 @@ test_specialized_new(void)
 	 * get_function_by_key (the fetch is the single presentation point) */
 	{
 		AZString *key = az_string_new ((const uint8_t *) "new");
-		unsigned int def_type;
-		const AZImplementation *def_impl;
-		void *def_inst;
-		int idx = az_lookup_function (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL, key, call_sig, &def_type, &def_impl, &def_inst);
+		AZPropertyDef def;
+		int idx = az_lookup_function (alist_si, AZ_IMPL_FROM_TYPE (az_array_list_get_type ()), NULL, key, call_sig, &def);
 		az_string_unref (key);
 		TEST_ASSERT_TRUE (idx >= 0);
 		AZValue fval;
 		const AZImplementation *fimpl;
-		TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_property_by_id (alist_si, def_type, def_impl, def_inst, idx, &fimpl, &fval, sizeof (fval)));
+		TEST_ASSERT_EQUAL_INT (AZ_OK, az_get_property_by_id (alist_si, &def, idx, &fimpl, &fval, sizeof (fval)));
 		const AZImplementation *dvimpl;
 		void *dvinst = az_value_get_inst (fimpl, &fval, &dvimpl);
 		AZFunctionInstance *dfn_inst = NULL;

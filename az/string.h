@@ -7,11 +7,12 @@
 * Copyright (C) Lauris Kaplinski 2016-2018
 */
 
+#include <az/az.h>
+
 #include <arikkei/arikkei-dict.h>
 
 #include <az/reference.h>
 
-typedef struct _AZStringClass AZStringClass;
 
 #ifdef __cplusplus
 extern "C" {

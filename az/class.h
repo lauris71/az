@@ -11,9 +11,6 @@
 
 #include <az/az.h>
 
-typedef struct _AZIFEntry AZIFEntry;
-typedef struct _AZInstanceAllocator AZInstanceAllocator;
-typedef struct _AZClassGenerics AZClassGenerics;
 
 #ifdef __cplusplus
 extern "C" {
@@ -123,50 +120,6 @@ struct _AZIFEntry {
  * code. The iteration function echoes the value: AZ_OK if everything was
  * iterated, the callback's stop token or the error code.
  */
-
-/*
- * Generic manipulation data (side table)
- *
- * Only a small subset of classes is parameterizable or signature-carrying, so
- * the data lives beside the class: AZClass::generic_idx indexes the az_generics
- * table (0 = no generic manipulation). Registered during class construction
- * (az_register_generics) and immutable afterwards, like delegates and allocators.
- */
-/* AZClassGenerics::iface_map_off sentinel: the entry is unparameterized */
-#define AZ_IFACE_MAP_NONE 0xff
-
-struct _AZClassGenerics {
-	/* Generic parameter count (0 = not parameterizable; the entry may still answer instance signatures) */
-	uint8_t n_params;
-	/* Length of parent_param_map = the parent's param count (0 = plain parent) */
-	uint8_t parent_map_len;
-	/* Parent parameterization: the parent's params as indices into own params
-	 * ([1] for map<K,V> -> collection<V>) */
-	const uint8_t *parent_param_map;
-	/*
-	 * Interface entry parameterizations: the declared interface's params as
-	 * indices into own params (the parent_param_map convention), one map per
-	 * self interface entry. iface_map_off[i] is the offset of entry i's map
-	 * into the iface_maps blob, or AZ_IFACE_MAP_NONE for an unparameterized
-	 * entry; the map length is the declared interface head's n_params.
-	 */
-	const uint8_t *iface_maps;
-	const uint8_t *iface_map_off;
-	/*
-	 * Interface views propagated from parameters (bitmask of own param
-	 * indices, at most 8): each marked parameter's interface views are also
-	 * views of this family (delegating wrappers - ReferenceOf<Dog> provides
-	 * exactly the interfaces Dog provides). The parameter itself never
-	 * propagates: a ReferenceOf<Dog> is not a Dog.
-	 */
-	uint8_t iface_from_params;
-	/* Instance-side signature query (class-specific provenance); 0 = none */
-	uint32_t (*get_signature) (const AZImplementation *impl, const void *inst);
-	/* Escape hatch for computed parameterized parents (NULL = declarative maps) */
-	unsigned int (*get_parent_sig) (const AZClass *klass, const uint32_t *params, unsigned int n_params);
-	/* Materialization hook: an existing plain typecode, or 0 */
-	unsigned int (*materialize) (const AZClass *klass, unsigned int n_params, const uint32_t *params);
-};
 
 /*
  * Class construction and circular type references
@@ -434,6 +387,33 @@ az_class_parent(const AZClass *klass) {
  * counted separately and never constructed by this function.
  */
 void az_classes_print_stats (void);
+
+/*
+ * Statically initialized fundamental classes (plain AZClass - subtyped class
+ * externs stay with the headers defining their class struct)
+ */
+extern AZClass AZAnyKlass;
+/* Primitives */
+extern AZClass AZBooleanKlass;
+extern AZClass AZInt8Klass;
+extern AZClass AZUint8Klass;
+extern AZClass AZInt16Klass;
+extern AZClass AZUint16Klass;
+extern AZClass AZInt32Klass;
+extern AZClass AZUint32Klass;
+extern AZClass AZInt64Klass;
+extern AZClass AZUint64Klass;
+extern AZClass AZFloatKlass;
+extern AZClass AZDoubleKlass;
+extern AZClass AZComplexFloatKlass;
+extern AZClass AZComplexDoubleKlass;
+extern AZClass AZPointerKlass;
+/* Fundamental */
+extern AZClass AZStructKlass;
+extern AZClass AZBlockKlass;
+/* Base */
+extern AZClass AZImplKlass;
+extern AZClass AZClassKlass;
 
 #ifdef __cplusplus
 };

@@ -7,6 +7,8 @@
 * Copyright (C) Lauris Kaplinski 2016-2019
 */
 
+#include <az/az.h>
+
 /**
  * Use multi-threaded reference counting
  * Strong references are atomic; weak->strong promotion and the final memory
@@ -14,7 +16,6 @@
  * (see docs/mt-reference-locking.md)
  */
 
-typedef struct _AZReferenceClass AZReferenceClass;
 
 #include <arikkei/arikkei-utils.h>
 

@@ -262,18 +262,16 @@ test_generics (void)
 	 * (Phase 4.4): a gcoll property of a gcont<string,int32> query is
 	 * defined at gcoll<int32>, a gmap one at gmap<string,int32> */
 	uint32_t q_si = az_signature_get_type (gcont_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 });
-	unsigned int def_type;
-	const AZImplementation *sub_impl;
-	void *sub_inst;
+	AZPropertyDef def;
 	AZString *pkey = az_string_new ((const uint8_t *) "item");
-	int pidx = az_lookup_property (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, pkey, &def_type, &sub_impl, &sub_inst);
+	int pidx = az_lookup_property (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, pkey, &def);
 	TEST_ASSERT_TRUE (pidx >= 0);
-	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 }), def_type);
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gcoll_type, 0, 1, (const uint32_t[]) { AZ_TYPE_INT32 }), def.def_type);
 	az_string_unref (pkey);
 	pkey = az_string_new ((const uint8_t *) "slot");
-	pidx = az_lookup_property (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, pkey, &def_type, &sub_impl, &sub_inst);
+	pidx = az_lookup_property (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, pkey, &def);
 	TEST_ASSERT_TRUE (pidx >= 0);
-	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 }), def_type);
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 }), def.def_type);
 	az_string_unref (pkey);
 	/* Writable parameterized property: the store check runs against the
 	 * instantiated type (the Phase 4 soundness gate) */
@@ -293,10 +291,10 @@ test_generics (void)
 	uint32_t req_ok = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_STRING });
 	uint32_t req_bad = az_signature_get_type (AZ_TYPE_FUNCTION, 0, 2, (const uint32_t[]) { AZ_TYPE_INT32, AZ_TYPE_DOUBLE });
 	AZString *gkey = az_string_new ((const uint8_t *) "get");
-	int fidx = az_lookup_function (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, gkey, req_ok, &def_type, NULL, NULL);
+	int fidx = az_lookup_function (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, gkey, req_ok, &def);
 	TEST_ASSERT_TRUE (fidx >= 0);
-	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 }), def_type);
-	TEST_ASSERT_TRUE (az_lookup_function (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, gkey, req_bad, &def_type, NULL, NULL) < 0);
+	TEST_ASSERT_EQUAL_UINT (az_signature_get_type (gmap_type, 0, 2, (const uint32_t[]) { AZ_TYPE_STRING, AZ_TYPE_INT32 }), def.def_type);
+	TEST_ASSERT_TRUE (az_lookup_function (q_si, AZ_IMPL_FROM_TYPE (gcont_type), NULL, gkey, req_bad, &def) < 0);
 	az_string_unref (gkey);
 
 	/* AZSpecializedMethod (Phase 4.5): a hidden-receiver slot fetch returns

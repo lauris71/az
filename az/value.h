@@ -13,9 +13,7 @@
 #include <arikkei/arikkei-utils.h>
 
 #include <az/class.h>
-#include <az/convert.h>
 #include <az/complex.h>
-#include <az/interface.h>
 #include <az/instance.h>
 #include <az/reference.h>
 
@@ -505,22 +503,7 @@ int64_t az_value_to_string (const AZImplementation *impl, const AZValue *val, ui
  */
 uint8_t *az_value_to_string_new (const AZImplementation *impl, const AZValue *val);
 
-/**
- * @brief Invoke function interface stored in value
- * 
- * It resolves interface first, then invokes the function.
- * 
- * @param impl The value implementation
- * @param val The value
- * @param sig The function signature
- * @param ctx The execution context
- * @param ret_impl Pointer to the return implementation (NULL to ignore return)
- * @param ret_val Pointer to the return value buffer (NULL to ignore return)
- * @param ret_size The size of the return value buffer (larger results are boxed)
- * @param ... 
- * @return unsigned int 
- */
-int az_value_invoke_by_signature_va (const AZImplementation *impl, const AZValue *val, const AZFunctionSignature *sig, AZContext *ctx, const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, ...);
+
 
 /**
  * @brief Get the first interface of given type from value (naked)

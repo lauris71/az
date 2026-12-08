@@ -8,6 +8,7 @@
 */
 
 #include <az/private.h>
+#include <az/classes/active-object.h>
 
 #include "weak-reference.h"
 

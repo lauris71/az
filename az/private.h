@@ -51,9 +51,6 @@
 /* Library internals */
 void az_globals_init (void);
 
-typedef struct _AZReference AZReference;
-typedef struct _AZReferenceClass AZReferenceClass;
-
 /*
  * Lifecycle R/W lock (reference.c, docs/mt-reference-locking.md §6)
  *

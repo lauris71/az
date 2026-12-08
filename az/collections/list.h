@@ -7,11 +7,10 @@
 * Copyright (C) Lauris Kaplinski 2016
 */
 
+#include <az/az.h>
+
 #define AZ_TYPE_LIST (az_list_get_type ())
 
-typedef struct _AZList AZList;
-typedef struct _AZListImplementation AZListImplementation;
-typedef struct _AZListClass AZListClass;
 
 #include <az/collections/collection.h>
 

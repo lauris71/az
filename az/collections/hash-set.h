@@ -7,10 +7,12 @@
 * Copyright (C) Lauris Kaplinski 2016-2026
 */
 
+#include <stdint.h>
+
+#include <az/az.h>
+
 #define AZ_TYPE_HASH_SET (az_hash_set_get_type ())
 
-typedef struct _AZHashSet AZHashSet;
-typedef struct _AZHashSetClass AZHashSetClass;
 typedef struct _AZHashSetEntry AZHashSetEntry;
 typedef uint64_t (*AZHashSetHashFunc) (const AZImplementation *el_impl, const void *el_inst, uint64_t seed);
 typedef unsigned int (*AZHashSetEqualFunc) (const AZImplementation *lhs_impl, const void *lhs_inst, const AZImplementation *rhs_impl, const void *rhs_inst);

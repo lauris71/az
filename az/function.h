@@ -9,8 +9,6 @@
 
 #define AZ_FUNCTION_MAX_RETURN_VALUE_SIZE 64
 
-typedef struct _AZFunctionImplementation AZFunctionImplementation;
-
 #include <az/interface.h>
 #include <az/signature.h>
 #include <az/value-store.h>
@@ -58,6 +56,22 @@ struct _AZFunctionImplementation {
 };
 
 const AZFunctionSignature *az_function_get_signature (const AZFunctionImplementation *impl, void *inst);
+/**
+ * @brief Invoke function interface stored in value
+ * 
+ * It resolves interface first, then invokes the function.
+ * 
+ * @param impl The value implementation
+ * @param val The value
+ * @param sig The function signature
+ * @param ctx The execution context
+ * @param ret_impl Pointer to the return implementation (NULL to ignore return)
+ * @param ret_val Pointer to the return value buffer (NULL to ignore return)
+ * @param ret_size The size of the return value buffer (larger results are boxed)
+ * @param ... 
+ * @return unsigned int 
+ */
+int az_value_invoke_by_signature_va (const AZImplementation *impl, const AZValue *val, const AZFunctionSignature *sig, AZContext *ctx, const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, ...);
 
 /**
  * @brief The generics index shared by the function family classes

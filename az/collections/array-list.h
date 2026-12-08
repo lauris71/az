@@ -7,10 +7,10 @@
 * Copyright (C) Lauris Kaplinski 2025-2026
 */
 
+#include <az/az.h>
+
 #define AZ_TYPE_ARRAY_LIST az_array_list_get_type ()
 
-typedef struct _AZArrayList AZArrayList;
-typedef struct _AZArrayListClass AZArrayListClass;
 
 #include <az/collections/list.h>
 #include <az/reference.h>

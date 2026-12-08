@@ -7,8 +7,6 @@
 * Copyright (C) Lauris Kaplinski 2026
 */
 
-typedef struct _AZStoreElement AZStoreElement;
-
 #include <stdint.h>
 #include <string.h>
 
