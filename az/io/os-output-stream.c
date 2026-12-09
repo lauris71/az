@@ -76,3 +76,11 @@ osostream_state (const AZOutputStreamImplementation *impl, AZOutputStream *inst)
 	if (ferror (osostream->file)) return AZ_IO_ERROR;
 	return AZ_STREAM_STATE_OK;
 }
+
+AZOSOutputStream *
+az_os_output_stream_new (FILE *file)
+{
+	AZOSOutputStream *osostream = (AZOSOutputStream *) az_instance_new(AZ_TYPE_OS_OUTPUT_STREAM);
+	osostream->file = file;
+	return osostream;
+}

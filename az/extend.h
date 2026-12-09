@@ -182,17 +182,17 @@ void az_class_define_method (AZClass *klass, unsigned int idx, const unsigned ch
 void az_class_define_method_va (AZClass *klass, unsigned int idx, const unsigned char* key,
 	int (*invoke) (unsigned int, AZStoreElement *, AZValue *, const AZImplementation **, AZValue *, unsigned int, AZContext *), unsigned int ret_type, unsigned int n_args, ...);
 void az_class_define_method_native_va (AZClass *klass, unsigned int idx, const unsigned char* key,
-	void (*invoke) (void),
+	void (*invoke) (),
 	unsigned int ret_type, unsigned int n_args, ...);
 
 void az_class_define_static_method_native (AZClass *klass, unsigned int idx, const unsigned char *key,
 	unsigned int ret_type, unsigned int n_args, const unsigned int arg_types[],
-	void (*invoke_vals) (void));
+	void (*invoke_vals) ());
 void az_class_define_static_method_va (AZClass *klass, unsigned int idx, const unsigned char *key,
 	int (*invoke) (unsigned int, AZStoreElement *, AZValue *, const AZImplementation **, AZValue *, unsigned int, AZContext *),
 	unsigned int ret_type, unsigned int n_args, ...);
 void az_class_define_static_method_native_va (AZClass *klass, unsigned int idx, const unsigned char *key,
-	void (*invoke_vals) (void),
+	void (*invoke_vals) (),
 	unsigned int ret_type, unsigned int n_args, ...);
 
 #ifdef __cplusplus

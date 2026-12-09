@@ -32,6 +32,8 @@ struct _AZOSOutputStreamClass {
 
 unsigned int az_os_output_stream_get_type (void);
 
+AZOSOutputStream *az_os_output_stream_new (FILE *file);
+
 #ifdef __cplusplus
 };
 #endif

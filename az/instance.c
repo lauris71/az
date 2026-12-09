@@ -855,6 +855,12 @@ uint32_t
 az_instance_get_signature (const AZImplementation *impl, const void *inst)
 {
 	if (!impl || !inst) return 0;
+	/* Same box rule as az_instance_is_a (R2) */
+	if ((impl == &AZBoxedInterfaceKlass.klass.impl) && inst) {
+		const AZBoxedInterface *boxed = (const AZBoxedInterface *) inst;
+		impl = boxed->impl;
+		inst = boxed->inst;
+	}
 	const AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
 	const AZClassGenerics *generics = az_class_generics (klass);
 	if (generics && generics->get_signature) {

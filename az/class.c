@@ -437,8 +437,9 @@ void az_class_define_method_va (AZClass *klass, unsigned int idx, const unsigned
 	az_class_define_method(klass, idx, key, sig, invoke);
 }
 
-void az_class_define_method_native_va (AZClass *klass, unsigned int idx, const unsigned char *key,
-	void (*invoke) (void),
+void
+az_class_define_method_native_va (AZClass *klass, unsigned int idx, const unsigned char *key,
+	void (*invoke) (),
 	unsigned int ret_type, unsigned int n_args, ...)
 {
 	va_list ap;
@@ -453,9 +454,10 @@ void az_class_define_method_native_va (AZClass *klass, unsigned int idx, const u
 	az_class_define_method_native(klass, idx, key, ret_type, n_args, arg_types, invoke);
 }
 
-void az_class_define_static_method_native(AZClass *klass, unsigned int idx, const unsigned char *key,
+void
+az_class_define_static_method_native(AZClass *klass, unsigned int idx, const unsigned char *key,
 	unsigned int ret_type, unsigned int n_args, const unsigned int arg_types[],
-	void (*invoke_vals) (void))
+	void (*invoke_vals) ())
 {
 	AZFunctionNative fval;
 	const AZFunctionSignature *sig = az_function_signature_new(0, ret_type, n_args, arg_types);
@@ -483,7 +485,7 @@ az_class_define_static_method_va (AZClass *klass, unsigned int idx, const unsign
 }
 
 void az_class_define_static_method_native_va (AZClass *klass, unsigned int idx, const unsigned char *key,
-	void (*invoke_vals) (void),
+	void (*invoke_vals) (),
 	unsigned int ret_type, unsigned int n_args, ...)
 {
 	va_list ap;

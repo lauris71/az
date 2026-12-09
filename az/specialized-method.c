@@ -37,7 +37,7 @@ specialized_method_invoke (const AZFunctionImplementation *impl, void *inst, uns
 	/* Prepend the receiver typecode as the hidden first argument - a local
 	 * copy of the elements; the data buffer needs no shuffling (val_idx is
 	 * an absolute index into it) */
-	AZStoreElement largs[n_args + 1];
+	AZStoreElement largs[256];
 	largs[0].impl = AZ_IMPL_FROM_TYPE (AZ_TYPE_UINT32);
 	largs[0].uint32_v = spec->type;
 	memcpy (&largs[1], args, n_args * sizeof (AZStoreElement));
