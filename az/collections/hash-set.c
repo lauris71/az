@@ -398,17 +398,17 @@ hset_iter_next (const AZCollectionImplementation *coll_impl, AZCollection *coll_
 {
 	AZHashSet *hset = (AZHashSet *) coll_inst;
 	arikkei_return_val_if_fail(hset->root_size != 0, NULL);
-	uint32_t hval = (uint32_t) (iter->uint64_v >> 32);
+	uint32_t root_idx = (uint32_t) (iter->uint64_v >> 32);
 	uint32_t pos = (uint32_t) iter->uint64_v;
 	AZHashSetEntry *entry = entry_ptr(hset, hset->entries, pos);
 	if (entry->next != END) {
-		iter->uint64_v = ((uint64_t) hval << 32) | entry->next;
+		iter->uint64_v = ((uint64_t) root_idx << 32) | entry->next;
 		return &AZUint64Klass.impl;
 	}
-	for (hval += 1; hval < hset->root_size; hval++) {
-		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, hval);
+	for (root_idx += 1; root_idx < hset->root_size; root_idx++) {
+		AZHashSetEntry *root_entry = entry_ptr(hset, hset->entries, root_idx);
 		if (root_entry->next != EMPTY) {
-			iter->uint64_v = ((uint64_t) hval << 32) | hval;
+			iter->uint64_v = ((uint64_t) root_idx << 32) | root_idx;
 			return &AZUint64Klass.impl;
 		}
 	}

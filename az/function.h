@@ -55,8 +55,32 @@ struct _AZFunctionImplementation {
 		const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx);
 };
 
+/** @ingroup function
+ * @brief Get function signature
+ *
+ * @param impl The function implementation
+ * @param inst The instance data
+ * @return const AZFunctionSignature* The function signature
+ */
 const AZFunctionSignature *az_function_get_signature (const AZFunctionImplementation *impl, void *inst);
-/**
+
+/** @ingroup function
+ * @brief Invoke function using value store
+ * 
+ * @param impl The function implementation
+ * @param inst The instance data
+ * @param n_args Number of arguments
+ * @param args Array of argument elements
+ * @param data Data buffer of arguments
+ * @param ret_impl The return implementation pointer
+ * @param ret_val Pointer to return value
+ * @param ret_size Size of return value
+ * @param ctx The context
+ * @return error code or AZ_OK
+ */
+int az_function_invoke (const AZFunctionImplementation *impl, void *inst, unsigned int n_args, AZStoreElement args[], AZValue data[], const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx);
+
+/** @ingroup function
  * @brief Invoke function interface stored in value
  * 
  * It resolves interface first, then invokes the function.
@@ -73,7 +97,7 @@ const AZFunctionSignature *az_function_get_signature (const AZFunctionImplementa
  */
 int az_value_invoke_by_signature_va (const AZImplementation *impl, const AZValue *val, const AZFunctionSignature *sig, AZContext *ctx, const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, ...);
 
-/**
+/** @ingroup function
  * @brief The generics index shared by the function family classes
  *
  * Registers the AZClassGenerics that bridges the function signature virtual
@@ -82,7 +106,7 @@ int az_value_invoke_by_signature_va (const AZImplementation *impl, const AZValue
  */
 unsigned int az_function_generics_idx (void);
 
-/**
+/** @ingroup function
  * @brief Check whether function with given signature is assignable to another
  * 
  * Requires strict compatibility for both arguments and return value - only subclasses accepted, no implicit conversions.
@@ -98,7 +122,7 @@ unsigned int az_function_generics_idx (void);
  * @return 1 if assignable, 0 otherwise
  */
 unsigned int az_function_signature_is_assignable_to(const AZFunctionSignature *sig, const AZFunctionSignature *other, unsigned int test_ret_val);
-/**
+/** @ingroup function
  * @brief Check whether a function with the given signature is callable with the given return type and argument types
  * 
  * For a varargs signature the last parameter is the type of the tail arguments
@@ -111,9 +135,6 @@ unsigned int az_function_signature_is_assignable_to(const AZFunctionSignature *s
  * @return The required conversion type
  */
 unsigned int az_function_signature_is_callable_as(const AZFunctionSignature *sig, unsigned int ret_type, unsigned int n_args, const unsigned int arg_types[]);
-
-/* Returns error/exception code */
-int az_function_invoke (const AZFunctionImplementation *impl, void *inst, unsigned int n_args, AZStoreElement args[], AZValue data[], const AZImplementation **ret_impl, AZValue *ret_val, unsigned int ret_size, AZContext *ctx);
 
 /*
  * Native <-> az function calling rules (determined by signature)
