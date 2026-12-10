@@ -239,13 +239,17 @@ enum AZTypeFlags {
 	 * the precise work is described by the class-level flags below.
 	 */
 	AZ_FLAG_CONSTRUCT = 0x20000000,
-	/**
-	 * @brief Type represents signature
-	 * 
-	 * Class resolving (get_class) and tests (is_a, implements) have to go through signature path
-	 */
-	AZ_FLAG_SIGNATURE = 0x80000000,
 };
+
+/**
+ * @brief Type represents signature
+ *
+ * Class resolving (get_class) and tests (is_a, implements) have to go through signature path
+ *
+ * NB: defined outside the enum so the constant keeps an unsigned type - 0x80000000
+ * does not fit into int, so an enum constant would become negative on MSVC
+ */
+#define AZ_FLAG_SIGNATURE 0x80000000u
 
 /** @ingroup types
  * @brief Implementation/Class flags
