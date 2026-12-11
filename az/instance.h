@@ -208,6 +208,26 @@ unsigned int az_instance_is_identical (const AZImplementation *lhs_impl, const v
 unsigned int az_instance_is_equal (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs, unsigned int flags);
 
 /**
+ * @brief Order two instances (only arithmetic primitives are orderable)
+ *
+ * The ordering relation, for user-level comparisons and constant folding:
+ * - nulls are not orderable - AZ_NON_COMPARABLE is returned
+ * - primitives order by value across types via az_primitive_compare: exact
+ *   integer-to-floating comparison, IEEE semantics (+0 == -0) and NaN reported
+ *   as AZ_NON_COMPARABLE (distinct from every ordering result)
+ * - everything else (booleans, pointers, blocks, values, complex) is not
+ *   orderable - AZ_NON_COMPARABLE is returned
+ *
+ * @param lhs_impl the left instance implementation
+ * @param lhs the left instance
+ * @param rhs_impl the right instance implementation
+ * @param rhs the right instance
+ * @return an AZPrimitiveOrder value, or AZ_NON_COMPARABLE when the instances
+ *         are not orderable
+ */
+int az_instance_compare (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs);
+
+/**
  * @brief Hash an instance for equality-based hash tables
  *
  * The hash is a function of az_instance_is_equal: values that compare equal

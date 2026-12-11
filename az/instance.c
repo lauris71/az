@@ -433,6 +433,21 @@ az_instance_is_equal (const AZImplementation *lhs_impl, const void *lhs, const A
 	return az_instance_is_identical (lhs_impl, lhs, rhs_impl, rhs);
 }
 
+int
+az_instance_compare (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs)
+{
+	/* Nulls are not orderable */
+	if (!lhs_impl || !lhs || !rhs_impl || !rhs) return AZ_NON_COMPARABLE;
+	/* Only the real-valued arithmetic types (int8 through double) are
+	 * orderable - boolean, pointer and complex are excluded, matching the
+	 * az_primitive_compare contract */
+	unsigned int ltype = AZ_IMPL_TYPE (lhs_impl);
+	unsigned int rtype = AZ_IMPL_TYPE (rhs_impl);
+	if ((AZ_TYPE_INDEX (ltype) < AZ_TYPE_IDX_INT8) || (AZ_TYPE_INDEX (ltype) > AZ_TYPE_IDX_DOUBLE)) return AZ_NON_COMPARABLE;
+	if ((AZ_TYPE_INDEX (rtype) < AZ_TYPE_IDX_INT8) || (AZ_TYPE_INDEX (rtype) > AZ_TYPE_IDX_DOUBLE)) return AZ_NON_COMPARABLE;
+	return az_primitive_compare (ltype, lhs, rtype, rhs);
+}
+
 int64_t
 az_instance_serialize (const AZImplementation *impl, void *inst, uint8_t *d, uint64_t dlen)
 {
