@@ -2,6 +2,11 @@
 
 Az is a runtime type system and class library for C
 
+## A note about testing
+
+The unity test framework always reports 'test.c' as the failing source file - even if the actually failing test is in different source file. So the
+actual source has to be determined by test itself. Line number is correct.
+
 ## Basic building blocks
 
 - instance

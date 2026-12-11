@@ -194,7 +194,7 @@ static const AZImplementation *
 list_iterator_next (const AZCollectionImplementation *collection_impl, AZCollection *collection_inst, AZValue *iter)
 {
 	iter->uint32_v += 1;
-	return (iter->uint32_v < az_collection_get_size (collection_impl, collection_inst)) ? NULL : &AZUint32Klass.impl;
+	return (iter->uint32_v < az_collection_get_size (collection_impl, collection_inst)) ? &AZUint32Klass.impl : NULL;
 }
 
 static const AZImplementation *
