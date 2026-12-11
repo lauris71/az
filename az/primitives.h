@@ -35,6 +35,18 @@ AZConversionType az_primitive_can_convert (unsigned int to, unsigned int from)
 #define AZ_PRIM_EQ_NAN_EQUAL 0x1
 
 /**
+ * @brief The result of a primitive comparison
+ *
+ * All ordering results are non-negative, so a negative return (AZ_NON_COMPARABLE)
+ * is unambiguously an error under the library's 0/negative error convention.
+ */
+typedef enum AZPrimitiveOrder {
+	AZ_PRIM_LESS_THAN = 0,
+	AZ_PRIM_EQUAL = 1,
+	AZ_PRIM_GREATER_THAN = 2
+} AZPrimitiveOrder;
+
+/**
  * @brief Compare two primitive instances by value
  *
  * - boolean is equal to a boolean only and pointer to a pointer only -
@@ -77,6 +89,25 @@ unsigned int az_primitive_is_equal (unsigned int lhs_type, const void *lhs_inst,
  * @return the 64-bit hash
  */
 uint64_t az_primitive_hash (const AZImplementation *impl, const void *inst, uint64_t seed);
+
+/**
+ * @brief Compare two arithmetic primitive instances
+ *
+ * Only the real-valued arithmetic types (int8 through double) are valid;
+ * boolean, complex and pointer are not comparable. Values are compared by
+ * actual value across types (5 < 5.5, int64(2^53+1) > double(2^53) - exact
+ * integer-to-floating comparison), with IEEE semantics: +0 and -0 compare
+ * equal, and NaN is never comparable - comparing a NaN reports
+ * AZ_NON_COMPARABLE (negative), distinct from every ordering result.
+ *
+ * @param lhs_type the left operand typecode (int8 through double)
+ * @param lhs_inst the left operand instance (never NULL)
+ * @param rhs_type the right operand typecode (int8 through double)
+ * @param rhs_inst the right operand instance (never NULL)
+ * @return an AZPrimitiveOrder value, or AZ_NON_COMPARABLE when either
+ *         operand is a NaN
+ */
+int az_primitive_compare (unsigned int lhs_type, const void *lhs_inst, unsigned int rhs_type, const void *rhs_inst);
 
 #ifdef __cplusplus
 };

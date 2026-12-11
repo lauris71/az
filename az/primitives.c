@@ -780,6 +780,83 @@ az_primitive_hash (const AZImplementation *impl, const void *inst, uint64_t seed
 	return az_hash_mix (az_hash_u64 (primitive_real_hash (v.re), seed), primitive_real_hash (v.im));
 }
 
+/*
+ * Value comparison
+ *
+ * Only the real-valued arithmetic types (int8 through double) are comparable.
+ * Values are compared by actual value across types with exact
+ * integer-to-floating comparison, IEEE semantics (+0 == -0) and NaN reported
+ * as AZ_NON_COMPARABLE.
+ */
+
+static int
+primitive_int_compare_real (const PrimValue *iv, double d)
+{
+	if (isnan (d)) return AZ_NON_COMPARABLE;
+	if (iv->is_signed) {
+		if (d >= 9223372036854775808.0) return AZ_PRIM_LESS_THAN;
+		if (d < -9223372036854775808.0) return AZ_PRIM_GREATER_THAN;
+		if (d == (double) (int64_t) d) {
+			int64_t dv = (int64_t) d;
+			return (iv->sval < dv) ? AZ_PRIM_LESS_THAN : (iv->sval > dv) ? AZ_PRIM_GREATER_THAN : AZ_PRIM_EQUAL;
+		}
+		/* Fractional d: the integer is below d iff it is <= floor (d) */
+		int64_t fl = (int64_t) floor (d);
+		return (iv->sval <= fl) ? AZ_PRIM_LESS_THAN : AZ_PRIM_GREATER_THAN;
+	}
+	if (d < 0.0) return AZ_PRIM_GREATER_THAN;
+	if (d >= 18446744073709551616.0) return AZ_PRIM_LESS_THAN;
+	if (d == (double) (uint64_t) d) {
+		uint64_t dv = (uint64_t) d;
+		return (iv->uval < dv) ? AZ_PRIM_LESS_THAN : (iv->uval > dv) ? AZ_PRIM_GREATER_THAN : AZ_PRIM_EQUAL;
+	}
+	uint64_t fl = (uint64_t) floor (d);
+	return (iv->uval <= fl) ? AZ_PRIM_LESS_THAN : AZ_PRIM_GREATER_THAN;
+}
+
+static int
+primitive_value_compare (const PrimValue *lhs, const PrimValue *rhs)
+{
+	if (lhs->integral && rhs->integral) {
+		if (lhs->is_signed == rhs->is_signed) {
+			if (lhs->is_signed) {
+				return (lhs->sval < rhs->sval) ? AZ_PRIM_LESS_THAN : (lhs->sval > rhs->sval) ? AZ_PRIM_GREATER_THAN : AZ_PRIM_EQUAL;
+			}
+			return (lhs->uval < rhs->uval) ? AZ_PRIM_LESS_THAN : (lhs->uval > rhs->uval) ? AZ_PRIM_GREATER_THAN : AZ_PRIM_EQUAL;
+		}
+		/* A negative signed value sorts below any unsigned value */
+		const PrimValue *s = lhs->is_signed ? lhs : rhs;
+		const PrimValue *u = lhs->is_signed ? rhs : lhs;
+		if (s->sval < 0) return (lhs == s) ? AZ_PRIM_LESS_THAN : AZ_PRIM_GREATER_THAN;
+		/* Both non-negative: compare the numeric values in the operand order */
+		uint64_t lv = lhs->is_signed ? (uint64_t) lhs->sval : lhs->uval;
+		uint64_t rv = rhs->is_signed ? (uint64_t) rhs->sval : rhs->uval;
+		return (lv < rv) ? AZ_PRIM_LESS_THAN : (lv > rv) ? AZ_PRIM_GREATER_THAN : AZ_PRIM_EQUAL;
+	}
+	if (lhs->integral) return primitive_int_compare_real (lhs, rhs->re);
+	if (rhs->integral) {
+		int ord = primitive_int_compare_real (rhs, lhs->re);
+		if (ord < 0) return ord;
+		return 2 - ord;
+	}
+	/* Both real (float/double only) */
+	if (isnan (lhs->re) || isnan (rhs->re)) return AZ_NON_COMPARABLE;
+	if (lhs->re < rhs->re) return AZ_PRIM_LESS_THAN;
+	if (lhs->re > rhs->re) return AZ_PRIM_GREATER_THAN;
+	return AZ_PRIM_EQUAL;
+}
+
+int
+az_primitive_compare (unsigned int lhs_type, const void *lhs_inst, unsigned int rhs_type, const void *rhs_inst)
+{
+	assert ((AZ_TYPE_INDEX (lhs_type) >= AZ_TYPE_IDX_INT8) && (AZ_TYPE_INDEX (lhs_type) <= AZ_TYPE_IDX_DOUBLE));
+	assert ((AZ_TYPE_INDEX (rhs_type) >= AZ_TYPE_IDX_INT8) && (AZ_TYPE_INDEX (rhs_type) <= AZ_TYPE_IDX_DOUBLE));
+	PrimValue lhs, rhs;
+	primitive_get_value (lhs_type, lhs_inst, &lhs);
+	primitive_get_value (rhs_type, rhs_inst, &rhs);
+	return primitive_value_compare (&lhs, &rhs);
+}
+
 #define A AZ_CONVERT_AUTO
 #define C AZ_CONVERT_CONDITIONAL
 #define E AZ_CONVERT_EXPLICIT

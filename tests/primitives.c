@@ -118,4 +118,31 @@ test_primitives (void)
 	AZComplexDouble cnan2; cnan2.r = 5; cnan2.i = nan2;
 	TEST_ASSERT_EQUAL_UINT64 (az_primitive_hash (&AZComplexDoubleKlass.impl, &cnan, 0), az_primitive_hash (&AZComplexDoubleKlass.impl, &cnan2, 0));
 	TEST_ASSERT_TRUE (az_primitive_is_equal (AZ_TYPE_COMPLEX_DOUBLE, &cnan, AZ_TYPE_COMPLEX_DOUBLE, &cnan2, AZ_PRIM_EQ_NAN_EQUAL));
+
+	/* Compare: ordering by value across types, exact int/real, IEEE +0 == -0 */
+	int8_t i7 = 7;
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_LESS_THAN, az_primitive_compare (AZ_TYPE_INT8, &i8, AZ_TYPE_INT8, &i7));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_GREATER_THAN, az_primitive_compare (AZ_TYPE_INT8, &i7, AZ_TYPE_INT8, &i8));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_EQUAL, az_primitive_compare (AZ_TYPE_INT8, &i7, AZ_TYPE_INT8, &i7));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_EQUAL, az_primitive_compare (AZ_TYPE_INT64, &i64, AZ_TYPE_INT8, &i8));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_LESS_THAN, az_primitive_compare (AZ_TYPE_INT64, &i64, AZ_TYPE_DOUBLE, &d51));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_GREATER_THAN, az_primitive_compare (AZ_TYPE_DOUBLE, &d51, AZ_TYPE_INT64, &i64));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_EQUAL, az_primitive_compare (AZ_TYPE_INT64, &i64, AZ_TYPE_DOUBLE, &d5));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_EQUAL, az_primitive_compare (AZ_TYPE_FLOAT, &f5, AZ_TYPE_INT8, &i8));
+	/* Exact integer-to-floating comparison */
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_GREATER_THAN, az_primitive_compare (AZ_TYPE_INT64, &big, AZ_TYPE_DOUBLE, &d2_53));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_LESS_THAN, az_primitive_compare (AZ_TYPE_DOUBLE, &d2_53, AZ_TYPE_INT64, &big));
+	/* A negative signed value sorts below any unsigned value */
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_LESS_THAN, az_primitive_compare (AZ_TYPE_INT32, &minus1, AZ_TYPE_UINT64, &umax));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_GREATER_THAN, az_primitive_compare (AZ_TYPE_UINT64, &umax, AZ_TYPE_INT32, &minus1));
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_EQUAL, az_primitive_compare (AZ_TYPE_UINT32, &u32, AZ_TYPE_INT8, &i8));
+	/* IEEE: +0 == -0 */
+	TEST_ASSERT_EQUAL_INT (AZ_PRIM_EQUAL, az_primitive_compare (AZ_TYPE_DOUBLE, &mzero, AZ_TYPE_DOUBLE, &zero));
+	/* NaN is never comparable */
+	TEST_ASSERT_EQUAL_INT (AZ_NON_COMPARABLE, az_primitive_compare (AZ_TYPE_DOUBLE, &nan_v, AZ_TYPE_DOUBLE, &nan_v));
+	TEST_ASSERT_EQUAL_INT (AZ_NON_COMPARABLE, az_primitive_compare (AZ_TYPE_DOUBLE, &nan_v, AZ_TYPE_DOUBLE, &d5));
+	TEST_ASSERT_EQUAL_INT (AZ_NON_COMPARABLE, az_primitive_compare (AZ_TYPE_DOUBLE, &d5, AZ_TYPE_DOUBLE, &nan_v));
+	TEST_ASSERT_EQUAL_INT (AZ_NON_COMPARABLE, az_primitive_compare (AZ_TYPE_INT64, &i64, AZ_TYPE_DOUBLE, &nan_v));
+	TEST_ASSERT_EQUAL_INT (AZ_NON_COMPARABLE, az_primitive_compare (AZ_TYPE_FLOAT, &nanf_v, AZ_TYPE_FLOAT, &nanf_v));
+	TEST_ASSERT_TRUE (az_primitive_compare (AZ_TYPE_INT8, &i8, AZ_TYPE_DOUBLE, &d5) >= 0);
 }

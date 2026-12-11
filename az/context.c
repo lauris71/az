@@ -92,6 +92,7 @@ az_get_exception_from_result (int result)
     case AZ_IO_ERROR:
     case AZ_INSUFFICIENT_SPACE: return AZ_EXCEPTION_IO_ERROR;
     case AZ_SIGNATURE_MISMATCH: return AZ_EXCEPTION_SIGNATURE_MISMATCH;
+    case AZ_NON_COMPARABLE:
     case AZ_INTERNAL_INCONSISTENCY:
     default: return AZ_EXCEPTION_SYSTEM;
     }

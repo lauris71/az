@@ -109,6 +109,13 @@ enum AZErrorCode {
 	 */
 	AZ_CONVERSION_FAILED = -16,
 	/**
+	 * @brief The values cannot be compared
+	 *
+	 * Reported by comparison helpers (e.g. az_primitive_compare) when IEEE
+	 * semantics do not define the result - comparing a NaN.
+	 */
+	AZ_NON_COMPARABLE = -17,
+	/**
 	 * @brief Internal inconsistency of az data
 	 * 
 	 */
