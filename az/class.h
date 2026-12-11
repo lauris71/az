@@ -244,6 +244,33 @@ struct _AZClass {
 	unsigned int (*assignable) (const AZClass *klass, unsigned int from, unsigned int to);
 
 	/**
+	 * @brief Value equality rule (NULL = the identity default)
+	 *
+	 * Cold: consulted by az_instance_is_equal, dispatched once per pair on the
+	 * lhs instance's class. NULL falls back to the identity relation
+	 * (az_instance_is_identical - the same view/container rules, so boxed and
+	 * naked views are never equal). When set, must be symmetric and must stay
+	 * in sync with AZClass::hash: equal values have to hash equal.
+	 *
+	 * Mixed primitive/non-primitive pairs dispatch to the non-primitive side
+	 * regardless of operand order, so this rule may establish equality with
+	 * primitives (e.g. BigInt == 5 and 5 == BigInt); such a rule must then
+	 * also hash like the equivalent primitive.
+	 * Inherited unless the subclass sets its own.
+	 */
+	unsigned int (*equals) (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs, unsigned int flags);
+
+	/**
+	 * @brief Value hash rule (NULL = the default identity/content hash)
+	 *
+	 * Cold: consulted by az_instance_hash, dispatched once per instance on the
+	 * instance's class. When set, must stay in sync with AZClass::equals:
+	 * equal values have to hash equal (non-equal values may collide).
+	 * Inherited unless the subclass sets its own.
+	 */
+	uint64_t (*hash) (const AZImplementation *impl, const void *inst, uint64_t seed);
+
+	/**
 	* @brief Get property value
 	*
 	* Property is returned by value.

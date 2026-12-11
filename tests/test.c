@@ -70,6 +70,7 @@ void test_referenceof();
 void test_hash();
 void test_io(void);
 void test_interface();
+void test_primitives();
 
 void setUp(void) {
     // set stuff up here
@@ -140,6 +141,8 @@ main(int argc, const char *argv[])
             RUN_TEST(test_hash_map);
         } else if (!strcmp(argv[i], "hash-set")) {
             RUN_TEST(test_hash_set);
+        } else if (!strcmp(argv[i], "primitives")) {
+            RUN_TEST(test_primitives);
         } else if (!strcmp(argv[i], "io")) {
             RUN_TEST(test_io);
         }

@@ -26,6 +26,7 @@
 #include <az/instance.h>
 #include <az/object.h>
 #include <az/private.h>
+#include <az/primitives.h>
 #include <az/reference.h>
 #include <az/string.h>
 #include <az/types.h>
@@ -367,33 +368,69 @@ az_instance_is_identical (const AZImplementation *lhs_impl, const void *lhs, con
 uint64_t
 az_instance_hash (const AZImplementation *impl, const void *inst, uint64_t seed)
 {
-	/* Untyped null: (NULL, *) - the instance is not checked at all (parallel to
-	 * az_instance_is_identical), so the hash cannot depend on it */
-	if (!impl) return az_hash_u64 (0, seed);
+	/* All nulls - untyped (NULL, *) and typed (impl, NULL) - hash as one
+	 * class: az_instance_is_equal treats them all as equal */
+	if (!impl || !inst) return az_hash_u64 (0, seed);
+	/* Primitives hash by value (5 == 5.0 == 5+0i); the result is also a valid
+	 * identity hash - identical primitives are value-equal (or both NaN, which
+	 * fold together), non-identical ones may collide */
+	if (AZ_TYPE_IS_PRIMITIVE (AZ_IMPL_TYPE (impl))) return az_primitive_hash (impl, inst, seed);
+	/* A class ::hash overrides the default identity/content hash */
+	AZClass *klass = AZ_CLASS_FROM_IMPL (impl);
+	if (klass->hash) return klass->hash (impl, inst, seed);
+	/* Identity default, exactly parallel to az_instance_is_identical */
 	/* Dig into boxed interfaces: a box presents (view impl, container) */
 	const AZBoxedInterface *box = (impl == (const AZImplementation *) &AZBoxedInterfaceKlass) ? (const AZBoxedInterface *) inst : NULL;
 	const AZImplementation *view = box ? box->impl : impl;
 	const void *vinst = box ? box->inst : inst;
-	/* Typed nulls: identical iff both are null - keyed by the presented view */
-	if (!vinst) return az_hash_u64 ((uintptr_t) view, seed);
+	/* A box with no presented instance is a typed null */
+	if (!vinst) return az_hash_u64 (0, seed);
 	uint64_t h = az_hash_u64 ((uintptr_t) view, seed);
 	/* Boxed value container: the container content is the identity (the same
 	 * iface impl and value impl plus equal data); empty containers have no
 	 * content and collapse to the implementations */
 	if (box && box->val_impl && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(box->val_impl))) {
-		AZClass *klass = AZ_CLASS_FROM_IMPL(box->val_impl);
+		AZClass *vklass = AZ_CLASS_FROM_IMPL(box->val_impl);
 		h = az_hash_u64 ((uintptr_t) box->val_impl, h);
-		if (!klass->instance_size) return h;
-		return az_hash_bytes (&box->val, klass->instance_size, h);
+		if (!vklass->instance_size) return h;
+		return az_hash_bytes (&box->val, vklass->instance_size, h);
 	}
 	/* Value views: values are their data */
 	if (view && AZ_TYPE_IS_VALUE(AZ_IMPL_TYPE(view))) {
-		AZClass *klass = AZ_CLASS_FROM_IMPL(view);
-		if (!klass->instance_size) return h;
-		return az_hash_bytes (vinst, klass->instance_size, h);
+		AZClass *vklass = AZ_CLASS_FROM_IMPL(view);
+		if (!vklass->instance_size) return h;
+		return az_hash_bytes (vinst, vklass->instance_size, h);
 	}
 	/* Interface and reference views: identity is the presented pointer */
 	return az_hash_u64 ((uintptr_t) vinst, h);
+}
+
+unsigned int
+az_instance_is_equal (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs, unsigned int flags)
+{
+	/* All nulls are equal (untyped and typed); a null equals no real value */
+	if (!lhs_impl || !lhs) return (!rhs_impl || !rhs);
+	if (!rhs_impl || !rhs) return 0;
+	/* Primitives compare by value across types (5 == 5.0 == 5+0i) */
+	if (AZ_TYPE_IS_PRIMITIVE (AZ_IMPL_TYPE (lhs_impl)) && AZ_TYPE_IS_PRIMITIVE (AZ_IMPL_TYPE (rhs_impl))) {
+		return az_primitive_is_equal (AZ_IMPL_TYPE (lhs_impl), lhs, AZ_IMPL_TYPE (rhs_impl), rhs, flags);
+	}
+	/* Mixed primitive/non-primitive pairs and non-primitive pairs: the
+	 * non-primitive side leads - primitives have no class rule of their own,
+	 * so a BigInt-like class is consulted regardless of operand order (a class
+	 * that establishes equality with primitives must also hash like the
+	 * equivalent primitive) */
+	const AZImplementation *lead_impl = AZ_TYPE_IS_PRIMITIVE (AZ_IMPL_TYPE (lhs_impl)) ? rhs_impl : lhs_impl;
+	const void *lead_inst = AZ_TYPE_IS_PRIMITIVE (AZ_IMPL_TYPE (lhs_impl)) ? rhs : lhs;
+	const AZImplementation *other_impl = (lead_impl == lhs_impl) ? rhs_impl : lhs_impl;
+	const void *other_inst = (lead_impl == lhs_impl) ? rhs : lhs;
+	AZClass *klass = AZ_CLASS_FROM_IMPL (lead_impl);
+	if (klass->equals) return klass->equals (lead_impl, lead_inst, other_impl, other_inst, flags);
+	/* Identity fallback: the same rules as az_instance_is_identical, so boxed
+	 * and naked views are never equal (value containers have no unary naked
+	 * identity), reference views compare the presented pointer and value views
+	 * their data */
+	return az_instance_is_identical (lhs_impl, lhs, rhs_impl, rhs);
 }
 
 int64_t

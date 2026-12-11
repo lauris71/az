@@ -22,6 +22,8 @@
 #include <az/serialization.h>
 #include <az/value.h>
 #include <az/extend.h>
+#include <az/hash.h>
+#include <az/collections/array-list.h>
 
 #include <az/primitives.h>
 
@@ -311,6 +313,7 @@ pointer_to_string (const AZImplementation* impl, void *instance, uint8_t *buf, u
 enum {
 	ANY_PROP_TYPE,
 	ANY_PROP_CLASS,
+	ANY_PROP_INTERFACES,
 	ANY_PROP_ARITHMETIC,
 	ANY_PROP_INTEGRAL,
 	ANY_PROP_SIGNED,
@@ -320,6 +323,8 @@ enum {
 static const AZImplementation *
 any_get_property (const AZImplementation *impl, void *inst, unsigned int idx, AZValue *prop_val, unsigned int val_size)
 {
+	AZClass *klass = AZ_CLASS_FROM_IMPL(impl);
+	AZArrayList *ifaces;
 	switch (idx) {
 		case ANY_PROP_TYPE:
 			prop_val->uint32_v = AZ_IMPL_TYPE(impl);
@@ -327,6 +332,18 @@ any_get_property (const AZImplementation *impl, void *inst, unsigned int idx, AZ
 		case ANY_PROP_CLASS:
 			prop_val->block = AZ_CLASS_FROM_IMPL(impl);
 			return &AZClassKlass.impl;
+		case ANY_PROP_INTERFACES:
+			/* Broken implementation commented out */
+			/*
+			ifaces = az_array_list_new (AZ_TYPE_ANY, 8);
+			for (unsigned int i = 0; i < klass->n_ifaces_self; i++) {
+				AZValue iface_val;
+				const AZImplementation *iface_impl = az_instance_get_interface_autobox(impl, inst, az_class_iface_self(klass, i)->type, &iface_val);
+				az_array_list_add_ (ifaces, iface_impl, iface_inst);
+				az_value_clear(iface_impl, iface_inst);
+			}
+			*/
+			return NULL;
 		default:
 			return NULL;
 	}
@@ -548,11 +565,11 @@ az_init_primitive_classes (void)
 void
 az_construct_primitive_classes (void)
 {
-	unsigned int i;
     /* Properties are set in post-init because property types have to be initialized first */
 	AZClass *any_class = AZ_CLASS_FROM_TYPE(AZ_TYPE_ANY);
 	az_class_define_property (any_class, ANY_PROP_TYPE, (const uint8_t *) "type", AZ_TYPE_UINT32, 1, AZ_FIELD_IMPLEMENTATION, AZ_FIELD_READ_METHOD, AZ_FIELD_WRITE_NONE, 0, NULL, NULL);
 	az_class_define_property (any_class, ANY_PROP_CLASS, (const uint8_t *) "class", AZ_TYPE_CLASS, 1, AZ_FIELD_IMPLEMENTATION, AZ_FIELD_READ_METHOD, AZ_FIELD_WRITE_NONE, 0, NULL, NULL);
+	az_class_define_property (any_class, ANY_PROP_INTERFACES, (const uint8_t *) "interfaces", AZ_TYPE_LIST, 1, AZ_FIELD_INSTANCE, AZ_FIELD_READ_METHOD, 0, 0, NULL, NULL);
 	az_class_define_property_value(any_class, ANY_PROP_ARITHMETIC, (const uint8_t *) "isArithmetic", AZ_TYPE_BOOLEAN, 1, AZ_FIELD_CLASS, AZ_FIELD_WRITE_NONE, ARIKKEI_OFFSET(AZClass, impl.flags));
 	any_class->props_self[ANY_PROP_ARITHMETIC].value_type_idx = AZ_TYPE_IDX_UINT32;
 	any_class->props_self[ANY_PROP_ARITHMETIC].shift = 8;
@@ -565,6 +582,202 @@ az_construct_primitive_classes (void)
 	any_class->props_self[ANY_PROP_SIGNED].value_type_idx = AZ_TYPE_IDX_UINT32;
 	any_class->props_self[ANY_PROP_SIGNED].shift = 10;
 	any_class->props_self[ANY_PROP_SIGNED].mask_width = 1;
+}
+
+/*
+ * Value equality
+ *
+ * Boolean is equal to a boolean only and pointer to a pointer only; arithmetic
+ * types are compared by actual value across types (5 == 5.0 == 5+0i), with
+ * IEEE semantics for floating point (NaN equals nothing, +0 == -0). The
+ * AZ_PRIM_EQ_NAN_EQUAL flag replaces the IEEE NaN rule by one equality class
+ * for all NaN values (the map-key mode).
+ */
+
+typedef struct {
+	unsigned int integral;
+	unsigned int is_signed;
+	int64_t sval;
+	uint64_t uval;
+	double re, im;
+} PrimValue;
+
+static void
+primitive_get_value (unsigned int type, const void *inst, PrimValue *v)
+{
+	v->integral = 0;
+	v->is_signed = 0;
+	v->sval = 0;
+	v->uval = 0;
+	v->re = 0;
+	v->im = 0;
+	switch (AZ_TYPE_INDEX (type)) {
+		case AZ_TYPE_IDX_INT8:
+			v->integral = 1; v->is_signed = 1; v->sval = *((const int8_t *) inst);
+			break;
+		case AZ_TYPE_IDX_UINT8:
+			v->integral = 1; v->uval = *((const uint8_t *) inst);
+			break;
+		case AZ_TYPE_IDX_INT16:
+			v->integral = 1; v->is_signed = 1; v->sval = *((const int16_t *) inst);
+			break;
+		case AZ_TYPE_IDX_UINT16:
+			v->integral = 1; v->uval = *((const uint16_t *) inst);
+			break;
+		case AZ_TYPE_IDX_INT32:
+			v->integral = 1; v->is_signed = 1; v->sval = *((const int32_t *) inst);
+			break;
+		case AZ_TYPE_IDX_UINT32:
+			v->integral = 1; v->uval = *((const uint32_t *) inst);
+			break;
+		case AZ_TYPE_IDX_INT64:
+			v->integral = 1; v->is_signed = 1; v->sval = *((const int64_t *) inst);
+			break;
+		case AZ_TYPE_IDX_UINT64:
+			v->integral = 1; v->uval = *((const uint64_t *) inst);
+			break;
+		case AZ_TYPE_IDX_FLOAT:
+			v->re = *((const float *) inst);
+			break;
+		case AZ_TYPE_IDX_DOUBLE:
+			v->re = *((const double *) inst);
+			break;
+		case AZ_TYPE_IDX_COMPLEX_FLOAT: {
+			const float *c = (const float *) inst;
+			v->re = c[0];
+			v->im = c[1];
+			break;
+		}
+		case AZ_TYPE_IDX_COMPLEX_DOUBLE: {
+			const double *c = (const double *) inst;
+			v->re = c[0];
+			v->im = c[1];
+			break;
+		}
+		default:
+			break;
+	}
+}
+
+/* Exact integer-vs-real comparison: the real has to be integral and in range */
+static unsigned int
+primitive_int_equals_real (const PrimValue *iv, double d)
+{
+	if (iv->is_signed) {
+		if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0)) return 0;
+		if (d != (double) (int64_t) d) return 0;
+		return (int64_t) d == iv->sval;
+	}
+	if (!(d >= 0.0 && d < 18446744073709551616.0)) return 0;
+	if (d != (double) (uint64_t) d) return 0;
+	return (uint64_t) d == iv->uval;
+}
+
+/* Component comparison: IEEE (NaN equals nothing) or NaN-collapsing */
+static unsigned int
+primitive_float_equals (double a, double b, unsigned int nan_equal)
+{
+	if (a == b) return 1;
+	if (nan_equal && isnan (a) && isnan (b)) return 1;
+	return 0;
+}
+
+static unsigned int
+primitive_value_equals (const PrimValue *lhs, const PrimValue *rhs, unsigned int nan_equal)
+{
+	/* Imaginary parts (0 for real values) have to match */
+	if (!primitive_float_equals (lhs->im, rhs->im, nan_equal)) return 0;
+	if (lhs->integral && rhs->integral) {
+		if (lhs->is_signed == rhs->is_signed) {
+			return lhs->is_signed ? (lhs->sval == rhs->sval) : (lhs->uval == rhs->uval);
+		}
+		/* A negative signed value equals no unsigned value */
+		const PrimValue *s = lhs->is_signed ? lhs : rhs;
+		const PrimValue *u = lhs->is_signed ? rhs : lhs;
+		if (s->sval < 0) return 0;
+		return (uint64_t) s->sval == u->uval;
+	}
+	if (lhs->integral) return primitive_int_equals_real (lhs, rhs->re);
+	if (rhs->integral) return primitive_int_equals_real (rhs, lhs->re);
+	return primitive_float_equals (lhs->re, rhs->re, nan_equal);
+}
+
+unsigned int
+az_primitive_is_equal (unsigned int lhs_type, const void *lhs_inst, unsigned int rhs_type, const void *rhs_inst, unsigned int eq_flags)
+{
+	assert (AZ_TYPE_IS_PRIMITIVE (lhs_type) && AZ_TYPE_IS_PRIMITIVE (rhs_type));
+	/* Boolean is equal to a boolean only - all nonzero values are true */
+	if ((lhs_type == AZ_TYPE_BOOLEAN) || (rhs_type == AZ_TYPE_BOOLEAN)) {
+		if (lhs_type != rhs_type) return 0;
+		return (*((const uint32_t *) lhs_inst) == 0) == (*((const uint32_t *) rhs_inst) == 0);
+	}
+	/* Pointer is equal to a pointer only - by address */
+	if ((lhs_type == AZ_TYPE_POINTER) || (rhs_type == AZ_TYPE_POINTER)) {
+		if (lhs_type != rhs_type) return 0;
+		return *((const void *const *) lhs_inst) == *((const void *const *) rhs_inst);
+	}
+	/* Arithmetic types are compared by actual value (5 == 5.0 == 5+0i) */
+	PrimValue lhs, rhs;
+	primitive_get_value (lhs_type, lhs_inst, &lhs);
+	primitive_get_value (rhs_type, rhs_inst, &rhs);
+	return primitive_value_equals (&lhs, &rhs, eq_flags & AZ_PRIM_EQ_NAN_EQUAL);
+}
+
+/*
+ * Value hashing
+ *
+ * The hash is a function of the equality class, so values that compare equal
+ * (per az_primitive_is_equal) always hash equal:
+ * - boolean hashes by truth value, pointer by the stored address
+ * - arithmetic values hash by their canonical value across types: integral
+ *   values hash as integers (fits-int64/uint64), everything else by its
+ *   normalized double bits - +0/-0 collapse, all NaN values fold to one
+ *   constant, which is valid under both equality modes (non-equal values may
+ *   collide); complex hashes the (re, im) canonical pair, so 5+0i hashes
+ *   like 5 and 5.0
+ */
+
+/* The one canonical hash for every NaN value (any payload, any sign) */
+#define AZ_PRIM_NAN_HASH 0x7ff8000000000000ull
+
+/* Canonical 64-bit form of a real value: integral values hash as integers, */
+/* fractional/out-of-range values by normalized bits (-0.0 folds to +0.0) */
+static uint64_t
+primitive_real_hash (double d)
+{
+	if (isnan (d)) return AZ_PRIM_NAN_HASH;
+	if (d == 0.0) return 0;
+	if (d >= -9223372036854775808.0 && d < 9223372036854775808.0) {
+		if (d == (double) (int64_t) d) return (uint64_t) (int64_t) d;
+	}
+	if (d >= 0.0 && d < 18446744073709551616.0) {
+		if (d == (double) (uint64_t) d) return (uint64_t) d;
+	}
+	uint64_t bits;
+	memcpy (&bits, &d, 8);
+	return bits;
+}
+
+uint64_t
+az_primitive_hash (const AZImplementation *impl, const void *inst, uint64_t seed)
+{
+	unsigned int type = AZ_IMPL_TYPE (impl);
+	assert (AZ_TYPE_IS_PRIMITIVE (type));
+	/* Boolean hashes by truth value - 1 and 2 are both true */
+	if (type == AZ_TYPE_BOOLEAN) {
+		return az_hash_u64 ((*((const uint32_t *) inst) == 0) ? 0 : 1, seed);
+	}
+	/* Pointer hashes by the stored address */
+	if (type == AZ_TYPE_POINTER) {
+		return az_hash_u64 ((uint64_t) (uintptr_t) *((void *const *) inst), seed);
+	}
+	PrimValue v;
+	primitive_get_value (type, inst, &v);
+	if (v.integral) {
+		return az_hash_u64 (v.is_signed ? (uint64_t) v.sval : v.uval, seed);
+	}
+	if (v.im == 0.0) return az_hash_u64 (primitive_real_hash (v.re), seed);
+	return az_hash_mix (az_hash_u64 (primitive_real_hash (v.re), seed), primitive_real_hash (v.im));
 }
 
 #define A AZ_CONVERT_AUTO

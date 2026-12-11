@@ -174,22 +174,57 @@ unsigned int az_instance_implements(const AZImplementation *impl, const void *in
 unsigned int az_instance_is_identical (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs);
 
 /**
- * @brief Hash an instance for identity-based hash tables
+ * @brief Compare two instances by value
  *
- * The default hash is exactly parallel to az_instance_is_identical: identical
- * instances always hash equal, so the defaults can key a hash table on
- * identity without any class virtuals. The case analysis mirrors it:
- * (NULL, *) is one constant (the instance is not checked); (impl, NULL) is a
- * typed null keyed by the presented view; boxed interfaces are dug into (the
- * box presents (view impl, container)); boxed value containers hash the
- * presented view, the value impl and the container data (empty containers
- * hash the two impls only); value views hash their data (zero-sized values
- * hash by view only); everything else - interface and reference views - hash
- * the presented pointer. The seed is folded into every case; pass a constant
- * for seed-independent hashes.
+ * The value relation, for equality-based hash tables and user-level logical
+ * comparisons (a superset of identity: identity is the fallback for classes
+ * without a rule):
+ * - all nulls are equal - untyped (NULL, *) and typed (impl, NULL) alike
+ *   (this is deliberately coarser than az_instance_is_identical, where a
+ *   typed null matches only another typed null with the same implementation);
+ *   a null equals no real value
+ * - primitives compare by value across types (5 == 5.0 == 5+0i), obeying the
+ *   primitive rules and flags (AZ_PRIM_EQ_NAN_EQUAL folds all NaN values into
+ *   one equality class for map keys)
+ * - mixed primitive/non-primitive pairs are dispatched to the non-primitive
+ *   side's AZClass::equals - primitives have no class rule of their own, so a
+ *   BigInt-like class may establish equality with primitives in either
+ *   operand order (and must then also hash like the equivalent primitive);
+ *   without ::equals the identity fallback answers, so a plain class never
+ *   equals a primitive
+ * - a class AZClass::equals overrides the fallback when present
+ * - the identity fallback keeps the identity view/container rules, so boxed
+ *   and naked views of a value container are never equal (value interfaces
+ *   used as map keys have to be boxed; the corner case only surfaces when
+ *   probing a hash table with a naked interface)
  *
- * The hash and the identity relation agree exactly: identical instances always
- * hash equal and nothing else is required.
+ * @param lhs_impl the left instance implementation
+ * @param lhs the left instance
+ * @param rhs_impl the right instance implementation
+ * @param rhs the right instance
+ * @param flags equality mode flags (see AZ_PRIM_EQ_NAN_EQUAL)
+ * @return 1 if equal, 0 if not
+ */
+unsigned int az_instance_is_equal (const AZImplementation *lhs_impl, const void *lhs, const AZImplementation *rhs_impl, const void *rhs, unsigned int flags);
+
+/**
+ * @brief Hash an instance for equality-based hash tables
+ *
+ * The hash is a function of az_instance_is_equal: values that compare equal
+ * always hash equal. Dispatch order:
+ * - all nulls (untyped and typed) hash as one constant - they compare equal
+ * - primitives hash by value via az_primitive_hash (5 == 5.0 == 5+0i; the
+ *   result is also a valid identity hash - identical primitives are
+ *   value-equal or both NaN, which fold together)
+ * - a class AZClass::hash overrides the default when present (must stay in
+ *   sync with AZClass::equals)
+ * - the default is exactly parallel to az_instance_is_identical: boxed
+ *   interfaces are dug into (the box presents (view impl, container)); boxed
+ *   value containers hash the presented view, the value impl and the
+ *   container data (empty containers hash the two impls only); value views
+ *   hash their data (zero-sized values hash by view only); everything else -
+ *   interface and reference views - hash the presented pointer. The seed is
+ *   folded into every case; pass a constant for seed-independent hashes.
  *
  * @param impl the instance implementation
  * @param inst the instance

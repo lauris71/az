@@ -13,6 +13,7 @@ add_executable(az_test
     hash.c
     array-list.c
     context.c
+    primitives.c
     io.c
     interface.c
 )
@@ -34,6 +35,7 @@ add_test(NAME to-string COMMAND az_test to-string)
 add_test(NAME boxed-value COMMAND az_test boxed-value)
 add_test(NAME array-list COMMAND az_test array-list)
 add_test(NAME context COMMAND az_test context)
+add_test(NAME primitives COMMAND az_test primitives)
 add_test(NAME array COMMAND az_test array)
 add_test(NAME call-native COMMAND az_test call-native)
 add_test(NAME signature COMMAND az_test signature)
